@@ -1,0 +1,218 @@
+// ─────────────────────────────────────────────────────────────────────────────
+// GraphQL API client. The UI runs fully on the seeded in-memory store by
+// default (offline demo). When VITE_API_URL is set (or the server is detected
+// on :4000), these helpers let the same screens talk to the real backend —
+// same schema, same tenant scoping, same RBAC.
+// ─────────────────────────────────────────────────────────────────────────────
+
+export const API_URL =
+  (import.meta.env.VITE_API_URL as string | undefined) ?? "http://localhost:4000";
+
+export interface GqlResult<T> {
+  data?: T;
+  errors?: { message: string; extensions?: { code?: string } }[];
+}
+
+/** Run a GraphQL operation as a given user (RBAC role derives from the id). */
+export async function gql<T = unknown>(
+  query: string,
+  variables: Record<string, unknown> = {},
+  userId = "usr_natalie",
+  signal?: AbortSignal,
+): Promise<GqlResult<T>> {
+  const res = await fetch(`${API_URL}/graphql`, {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-user-id": userId },
+    body: JSON.stringify({ query, variables }),
+    signal,
+  });
+  return res.json();
+}
+
+/** Health probe — used by the Ops Console to show live backend status. */
+export async function health(signal?: AbortSignal): Promise<{ ok: boolean; ts?: string }> {
+  try {
+    const res = await fetch(`${API_URL}/health`, { signal });
+    if (!res.ok) return { ok: false };
+    return await res.json();
+  } catch {
+    return { ok: false };
+  }
+}
+
+/** Fire a real CallJoyna-style event at the webhook. Returns the ingest result. */
+export async function sendCallJoynaEvent(body: {
+  eventId: string;
+  idempotencyKey: string;
+  eventType?: string;
+  forceFail?: boolean;
+}): Promise<{ status: string; jobId: string | null; attempts: number; note: string } | null> {
+  try {
+    const res = await fetch(`${API_URL}/events/calljoyna`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    return await res.json();
+  } catch {
+    return null;
+  }
+}
+
+// ── Typed shapes for the live-wired screens ──────────────────────────────────
+export interface LiveCommandCenter {
+  executionDebtCards: { producerId: string; producerName: string; behaviorGap: string; pattern: string; evidenceCount: number; evidenceTotal: number; recommendedSprint: string; recommendedSprintId: string; urgency: string; status: string }[];
+  continuityRisks: { clientId: string; clientName: string; riskReason: string; nextBestAction: string }[];
+  overduePromises: { promiseId: string; clientName: string; promise: string; owner: string; dueAt: string; status: string }[];
+  failedJobCount: number;
+  detectedDebtCount: number;
+  riskCount: number;
+  atRiskPromiseCount: number;
+}
+export interface LivePromise {
+  id: string; clientName: string; ownerName: string; text: string; dueAt: string;
+  status: string; sourceCallId: string | null; sourceQuote: string | null;
+  confidence: number | null; completionProof: string | null; verifiedBy: string | null;
+}
+
+/** Command Center aggregate from the live API (null if offline/unauth). */
+export async function fetchCommandCenter(agencyId = "agy_cherchenko_demo", signal?: AbortSignal): Promise<LiveCommandCenter | null> {
+  const r = await gql<{ agencyCommandCenter: LiveCommandCenter }>(
+    `query($id:ID!){ agencyCommandCenter(agencyId:$id){
+      executionDebtCards{ producerId producerName behaviorGap pattern evidenceCount evidenceTotal recommendedSprint recommendedSprintId urgency status }
+      continuityRisks{ clientId clientName riskReason nextBestAction }
+      overduePromises{ promiseId clientName promise owner dueAt status }
+      failedJobCount detectedDebtCount riskCount atRiskPromiseCount } }`,
+    { id: agencyId }, "usr_natalie", signal,
+  ).catch(() => ({ data: undefined }));
+  return r.data?.agencyCommandCenter ?? null;
+}
+
+/** Promise ledger from the live API (null if offline/unauth). */
+export async function fetchPromises(signal?: AbortSignal): Promise<LivePromise[] | null> {
+  const r = await gql<{ promises: LivePromise[] }>(
+    `{ promises{ id clientName ownerName text dueAt status sourceCallId sourceQuote confidence completionProof verifiedBy } }`,
+    {}, "usr_natalie", signal,
+  ).catch(() => ({ data: undefined }));
+  return r.data?.promises ?? null;
+}
+
+/** Fulfill a promise on the live backend. */
+export async function fulfillPromiseLive(promiseId: string, proof: string): Promise<boolean> {
+  const r = await gql(`mutation($id:ID!,$p:String!){ fulfillPromise(input:{promiseId:$id,completionProof:$p}){ status } }`, { id: promiseId, p: proof }).catch(() => ({ errors: [{}] }));
+  return !("errors" in r && r.errors);
+}
+
+// ── More live-wired screens ──────────────────────────────────────────────────
+export interface LiveEvidence {
+  id: string; callLabel: string; timestamp: string; transcriptSnippet: string;
+  expectedBehavior: string; observedBehavior: string; missingElement: string;
+  confidence: number; playbookVersion: string; approvalState: string; coachingNote: string | null;
+}
+export interface LiveProducer {
+  id: string; name: string; tenureMonths: number; callsThisWeek: number; quotesThisWeek: number;
+  premiumMTD: number | null; closeRate: number; expectedCloseRate: number; headline: string;
+  executionDebts: { id: string; behaviorGap: string; pattern: string; evidenceCount: number; evidenceTotal: number; urgency: string; status: string; recommendedSprint: string; recommendedSprintId: string }[];
+}
+export interface LivePlaybook {
+  id: string; key: string; name: string; role: string; callType: string; products: string[]; category: string;
+  expectedBehavior: string; failureExamples: string[]; successExamples: string[]; verificationRule: string;
+  relatedTraining: string[]; managerApprovalRequired: boolean; currentVersion: string; deployedAgencies: number;
+  versions: { version: string; status: string; author: string; publishedAt: string; changelog: string }[];
+}
+export interface LiveAudit { id: string; at: string; actor: string; actorType: string; action: string; target: string; detail: string }
+
+const safe = <T,>(p: Promise<GqlResult<T>>) => p.catch(() => ({ data: undefined } as GqlResult<T>));
+
+export async function fetchProducer(id: string, signal?: AbortSignal): Promise<LiveProducer | null> {
+  const r = await safe(gql<{ producer: LiveProducer }>(
+    `query($id:ID!){ producer(id:$id){ id name tenureMonths callsThisWeek quotesThisWeek premiumMTD closeRate expectedCloseRate headline
+      executionDebts{ id behaviorGap pattern evidenceCount evidenceTotal urgency status recommendedSprint recommendedSprintId } } }`,
+    { id }, "usr_natalie", signal));
+  return r.data?.producer ?? null;
+}
+export async function fetchDebtEvidence(debtId: string, signal?: AbortSignal): Promise<LiveEvidence[] | null> {
+  const r = await safe(gql<{ executionDebt: { evidence: LiveEvidence[] } }>(
+    `query($id:ID!){ executionDebt(id:$id){ evidence{ id callLabel timestamp transcriptSnippet expectedBehavior observedBehavior missingElement confidence playbookVersion approvalState coachingNote } } }`,
+    { id: debtId }, "usr_natalie", signal));
+  return r.data?.executionDebt?.evidence ?? null;
+}
+export async function reviewEvidenceLive(spanId: string, decision: string, coachingNote?: string): Promise<boolean> {
+  const r = await safe(gql(`mutation($id:ID!,$d:String!,$n:String){ reviewEvidence(input:{spanId:$id,decision:$d,coachingNote:$n}){ approvalState } }`, { id: spanId, d: decision, n: coachingNote ?? null }));
+  return !r.errors;
+}
+export async function startSprintLive(debtId: string, idempotencyKey: string): Promise<boolean> {
+  const r = await safe(gql(`mutation($d:ID!,$k:String!){ startExecutionSprint(input:{debtId:$d,idempotencyKey:$k}){ status approvedBy } }`, { d: debtId, k: idempotencyKey }));
+  return !r.errors;
+}
+export async function fetchPlaybooks(signal?: AbortSignal): Promise<LivePlaybook[] | null> {
+  const r = await safe(gql<{ playbooks: LivePlaybook[] }>(
+    `{ playbooks{ id key name role callType products category expectedBehavior failureExamples successExamples verificationRule relatedTraining managerApprovalRequired currentVersion deployedAgencies versions{ version status author publishedAt changelog } } }`,
+    {}, "usr_natalie", signal));
+  return r.data?.playbooks ?? null;
+}
+export async function publishPlaybookLive(playbookId: string, version: string, changelog: string): Promise<{ ok: boolean; error?: string }> {
+  const r = await safe(gql(`mutation($id:ID!,$v:String!,$c:String){ publishPlaybookVersion(input:{playbookId:$id,version:$v,changelog:$c}){ currentVersion } }`, { id: playbookId, v: version, c: changelog }, "usr_vlad"));
+  return { ok: !r.errors, error: r.errors?.[0]?.message };
+}
+export async function fetchAuditTrail(signal?: AbortSignal): Promise<LiveAudit[] | null> {
+  const r = await safe(gql<{ auditTrail: LiveAudit[] }>(`{ auditTrail(first:60){ id at actor actorType action target detail } }`, {}, "usr_natalie", signal));
+  return r.data?.auditTrail ?? null;
+}
+
+export interface LiveVerificationWindow {
+  id: string; producerName: string; behavior: string; requiredCallCount: number; successThreshold: number; status: string;
+  calls: { id: string; index: number; callLabel: string; at: string; comparable: boolean; behaviorPresent: boolean | null; evidenceSnippet: string | null; promiseStatus: string | null; confidence: number | null; managerCorrection: string | null; state: string }[];
+}
+export async function fetchVerificationWindow(id: string, signal?: AbortSignal): Promise<LiveVerificationWindow | null> {
+  const r = await safe(gql<{ verificationWindow: LiveVerificationWindow }>(
+    `query($id:ID!){ verificationWindow(id:$id){ id producerName behavior requiredCallCount successThreshold status
+      calls{ id index callLabel at comparable behaviorPresent evidenceSnippet promiseStatus confidence managerCorrection state } } }`,
+    { id }, "usr_natalie", signal));
+  return r.data?.verificationWindow ?? null;
+}
+
+export interface LiveOutcome {
+  id: string; producerName: string; periodBefore: string; periodAfter: string; caveat: string;
+  metrics: { label: string; before: number; after: number; unit: string }[];
+}
+export async function fetchOutcome(id: string, signal?: AbortSignal): Promise<LiveOutcome | null> {
+  const r = await safe(gql<{ outcomeSnapshot: LiveOutcome }>(
+    `query($id:ID!){ outcomeSnapshot(id:$id){ id producerName periodBefore periodAfter caveat metrics{ label before after unit } } }`,
+    { id }, "usr_natalie", signal));
+  return r.data?.outcomeSnapshot ?? null;
+}
+
+export interface LiveClient {
+  id: string; name: string; stage: string; productInterest: string[]; reasonForContact: string | null;
+  preferenceChannel: string; preferenceNote: string | null; emotionalState: string | null; currentConcern: string | null;
+  nextBestAction: string | null; handoffWarning: string | null; continuityRisk: boolean; riskReason: string | null;
+  documents: { name: string; uploadedAt: string }[]; openQuestions: string[];
+  journey: { id: string; label: string; detail: string | null; at: string | null; state: string }[];
+  lastSummary: { callId: string; at: string; producerName: string; summary: string; extractedBy: string; confidence: number | null; approvedBy: string | null } | null;
+  promises: LivePromise[];
+}
+export async function fetchClient(id: string, signal?: AbortSignal): Promise<LiveClient | null> {
+  const r = await safe(gql<{ client: LiveClient }>(
+    `query($id:ID!){ client(id:$id){ id name stage productInterest reasonForContact preferenceChannel preferenceNote emotionalState currentConcern nextBestAction handoffWarning continuityRisk riskReason
+      documents{ name uploadedAt } openQuestions
+      journey{ id label detail at state }
+      lastSummary{ callId at producerName summary extractedBy confidence approvedBy }
+      promises{ id clientName ownerName text dueAt status sourceCallId sourceQuote confidence completionProof verifiedBy } } }`,
+    { id }, "usr_natalie", signal));
+  return r.data?.client ?? null;
+}
+
+// Ready-made operations mirroring the backend schema — handy for wiring any
+// screen to live data without hand-writing queries at the call site.
+export const OPS = {
+  commandCenter: `query($id:ID!){ agencyCommandCenter(agencyId:$id){
+    executionDebtCards{ producerName behaviorGap evidenceCount recommendedSprint urgency }
+    continuityRisks{ clientName riskReason nextBestAction }
+    overduePromises{ clientName promise owner dueAt }
+    failedJobCount } }`,
+  processingJobs: `query{ processingJobs{ id eventId status attempts idempotencyKey receivedAt
+    timeline{ at kind label } } sprintCreationCount }`,
+  replayJob: `mutation($id:ID!){ replayProcessingJob(jobId:$id){ id status attempts } }`,
+  auditTrail: `query{ auditTrail(first:40){ id at actor actorType action target detail } }`,
+} as const;
