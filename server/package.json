@@ -1,0 +1,22 @@
+{
+  "name": "isl-performance-compiler-server",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Runnable GraphQL backend for ISL Performance Compiler — tenant-scoped, RBAC, idempotent CallJoyna ingestion, retry/replay jobs, append-only audit.",
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "dev": "node src/server.mjs",
+    "start": "node src/server.mjs",
+    "demo": "node demo.mjs",
+    "test": "node --test \"test/**/*.test.mjs\"",
+    "db:up": "docker compose up -d",
+    "db:down": "docker compose down",
+    "dev:pg": "docker compose up -d && node src/server.mjs"
+  },
+  "dependencies": {
+    "graphql": "^16.9.0",
+    "graphql-yoga": "^5.10.0",
+    "pg": "^8.22.0"
+  }
+}

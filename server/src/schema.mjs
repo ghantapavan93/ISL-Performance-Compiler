@@ -1,0 +1,251 @@
+// ─────────────────────────────────────────────────────────────────────────────
+// Executable GraphQL schema — typeDefs + resolvers over the tenant store.
+// Every resolver is tenant-scoped via ctx.viewer; mutations are role-guarded
+// and write to the append-only audit log.
+// ─────────────────────────────────────────────────────────────────────────────
+
+import { createSchema } from "graphql-yoga";
+import { GraphQLError } from "graphql";
+import {
+  db, scoped, assertTenant, commandCenter, requireRole,
+  reviewEvidence, startExecutionSprint, fulfillPromise,
+  correctVerificationCall, publishPlaybookVersion, replayProcessingJob,
+  ingestEvent, notFound, modeStatus, reseed,
+} from "./store.mjs";
+
+const typeDefs = /* GraphQL */ `
+  enum Role { OWNER TEAM_LEAD PRODUCER SERVICE ONBOARDING }
+
+  type User { id: ID! name: String! title: String role: Role! agencyId: ID! }
+  type Agency { id: ID! name: String! location: String states: [String!]! productLines: [String!]! plan: String! }
+
+  type ClientDocument { name: String! uploadedAt: String! }
+  type JourneyStep { id: ID! label: String! detail: String at: String state: String! }
+  type ConversationSummary { callId: ID! at: String! producerName: String! summary: String! extractedBy: String! confidence: Float approvedBy: String }
+  type Client {
+    id: ID! name: String! stage: String!
+    productInterest: [String!]! reasonForContact: String
+    preferenceChannel: String! preferenceNote: String
+    emotionalState: String currentConcern: String
+    nextBestAction: String handoffWarning: String
+    continuityRisk: Boolean! riskReason: String
+    documents: [ClientDocument!]!
+    openQuestions: [String!]!
+    journey: [JourneyStep!]!
+    lastSummary: ConversationSummary
+    promises: [Promise!]!
+  }
+
+  type Promise {
+    id: ID! clientName: String! ownerName: String!
+    text: String! dueAt: String! status: String!
+    sourceCallId: ID sourceQuote: String confidence: Float
+    completionProof: String verifiedBy: String
+  }
+
+  type Producer {
+    id: ID! name: String! tenureMonths: Int
+    callsThisWeek: Int! quotesThisWeek: Int! premiumMTD: Int
+    closeRate: Float! expectedCloseRate: Float! headline: String
+    executionDebts: [ExecutionDebt!]!
+  }
+
+  type EvidenceSpan {
+    id: ID! callLabel: String! timestamp: String!
+    transcriptSnippet: String! expectedBehavior: String!
+    observedBehavior: String! missingElement: String!
+    confidence: Float! playbookVersion: String!
+    approvalState: String! coachingNote: String
+  }
+
+  type ExecutionDebt {
+    id: ID! producerName: String! behaviorGap: String! pattern: String
+    evidenceCount: Int! evidenceTotal: Int! urgency: String! status: String!
+    recommendedSprint: String! recommendedSprintId: ID!
+    evidence: [EvidenceSpan!]!
+  }
+
+  type ExecutionSprint {
+    id: ID! name: String! producerName: String! issue: String
+    playbookVersion: String! successThreshold: String! status: String!
+    approvedBy: String approvedAt: String idempotencyKey: String!
+    verificationWindow: VerificationWindow
+  }
+
+  type VerificationCall {
+    id: ID! index: Int! callLabel: String! at: String!
+    comparable: Boolean! behaviorPresent: Boolean
+    evidenceSnippet: String promiseStatus: String
+    confidence: Float managerCorrection: String state: String!
+  }
+  type VerificationWindow {
+    id: ID! producerName: String! behavior: String!
+    requiredCallCount: Int! successThreshold: Int! status: String!
+    calls: [VerificationCall!]!
+  }
+
+  type OutcomeMetric { label: String! before: Float! after: Float! unit: String! }
+  type OutcomeSnapshot { id: ID! producerName: String! periodBefore: String! periodAfter: String! caveat: String! metrics: [OutcomeMetric!]! }
+
+  type PlaybookVersion { version: String! status: String! author: String publishedAt: String changelog: String }
+  type Playbook {
+    id: ID! key: String! name: String! role: String callType: String
+    products: [String!]! category: String expectedBehavior: String!
+    failureExamples: [String!]! successExamples: [String!]!
+    verificationRule: String relatedTraining: [String!]!
+    managerApprovalRequired: Boolean! currentVersion: String! deployedAgencies: Int!
+    versions: [PlaybookVersion!]!
+  }
+
+  type JobTimelineEntry { at: String! kind: String! label: String! }
+  type ProcessingJob {
+    id: ID! eventType: String! eventId: String! idempotencyKey: String!
+    status: String! attempts: Int! lastError: String receivedAt: String!
+    timeline: [JobTimelineEntry!]!
+  }
+
+  type AuditEvent { id: ID! at: String! actor: String! actorType: String! action: String! target: String! detail: String }
+
+  type ExecutionDebtCard { producerId: ID! producerName: String! behaviorGap: String! pattern: String evidenceCount: Int! evidenceTotal: Int! recommendedSprint: String! recommendedSprintId: ID! urgency: String! status: String! }
+  type ContinuityRiskCard { clientId: ID! clientName: String! riskReason: String! nextBestAction: String! }
+  type OverduePromiseCard { promiseId: ID! clientName: String! promise: String! owner: String! dueAt: String! status: String! }
+  type AgencyCommandCenter {
+    executionDebtCards: [ExecutionDebtCard!]!
+    continuityRisks: [ContinuityRiskCard!]!
+    overduePromises: [OverduePromiseCard!]!
+    failedJobCount: Int!
+    detectedDebtCount: Int!
+    riskCount: Int!
+    atRiskPromiseCount: Int!
+  }
+
+  type ExtractedPromise { text: String! dueAt: String! hasDeadline: Boolean! sourceQuote: String! confidence: Float! }
+  type ExtractedFinding { behaviorKey: String! direction: String! expected: String observed: String missingElement: String sourceQuote: String! confidence: Float! playbookVersion: String }
+  type ExtractedRisk { label: String! sourceQuote: String! confidence: Float! }
+  type ExtractedLifeEvent { type: String! opportunity: String! sourceQuote: String! confidence: Float! }
+  type ExtractedPreference { channel: String! note: String! confidence: Float! }
+  type Extraction {
+    method: String! summary: String! signalCount: Int!
+    promises: [ExtractedPromise!]!
+    findings: [ExtractedFinding!]!
+    retentionRisks: [ExtractedRisk!]!
+    lifeEvents: [ExtractedLifeEvent!]!
+    preference: ExtractedPreference
+  }
+  type IngestResult { status: String! job: ProcessingJob extraction: Extraction }
+
+  type DataMode { mode: String! label: String! description: String! storage: String! clients: Int! promises: Int! evidence: Int! jobs: Int! }
+
+  type Query {
+    viewer: User
+    agency(id: ID!): Agency
+    agencyCommandCenter(agencyId: ID!): AgencyCommandCenter!
+    client(id: ID!): Client
+    clients: [Client!]!
+    promises(status: String): [Promise!]!
+    producer(id: ID!): Producer
+    producers: [Producer!]!
+    executionDebt(id: ID!): ExecutionDebt
+    sprint(id: ID!): ExecutionSprint
+    verificationWindow(id: ID!): VerificationWindow
+    outcomeSnapshot(id: ID!): OutcomeSnapshot
+    playbooks: [Playbook!]!
+    processingJobs(status: String): [ProcessingJob!]!
+    auditTrail(first: Int): [AuditEvent!]!
+    sprintCreationCount: Int!
+    evidenceSpans: [EvidenceSpan!]!
+    dataMode: DataMode!
+  }
+
+  input ReviewEvidenceInput { spanId: ID! decision: String! coachingNote: String }
+  input StartSprintInput { debtId: ID! idempotencyKey: String! }
+  input FulfillPromiseInput { promiseId: ID! completionProof: String }
+  input CorrectVerificationInput { callId: ID! state: String! note: String! }
+  input PublishPlaybookInput { playbookId: ID! version: String! changelog: String }
+  input IngestEventInput { eventType: String! eventId: String! idempotencyKey: String! transcript: String clientName: String producerName: String forceFail: Boolean }
+
+  type Mutation {
+    reviewEvidence(input: ReviewEvidenceInput!): EvidenceSpan!
+    startExecutionSprint(input: StartSprintInput!): ExecutionSprint!
+    fulfillPromise(input: FulfillPromiseInput!): Promise!
+    correctVerificationCall(input: CorrectVerificationInput!): VerificationCall!
+    publishPlaybookVersion(input: PublishPlaybookInput!): Playbook!
+    replayProcessingJob(jobId: ID!): ProcessingJob!
+    ingestCallJoynaEvent(input: IngestEventInput!): IngestResult!
+    setDataMode(mode: String!): DataMode!
+  }
+`;
+
+const byId = (coll, id, viewer) => scoped(coll, viewer).find((r) => r.id === id);
+
+const resolvers = {
+  Query: {
+    viewer: (_p, _a, ctx) => ctx.viewer,
+    agency: (_p, { id }, ctx) => { assertTenant(ctx.viewer, id); return db.agencies.find((a) => a.id === id); },
+    agencyCommandCenter: (_p, { agencyId }, ctx) => { assertTenant(ctx.viewer, agencyId); return commandCenter(ctx.viewer); },
+    client: (_p, { id }, ctx) => byId("clients", id, ctx.viewer),
+    clients: (_p, _a, ctx) => scoped("clients", ctx.viewer),
+    promises: (_p, { status }, ctx) => scoped("promises", ctx.viewer).filter((p) => !status || p.status === status),
+    producer: (_p, { id }, ctx) => byId("producers", id, ctx.viewer),
+    producers: (_p, _a, ctx) => scoped("producers", ctx.viewer),
+    executionDebt: (_p, { id }, ctx) => byId("debts", id, ctx.viewer),
+    sprint: (_p, { id }, ctx) => byId("sprints", id, ctx.viewer),
+    verificationWindow: (_p, { id }, ctx) => byId("windows", id, ctx.viewer),
+    outcomeSnapshot: (_p, { id }, ctx) => byId("outcomes", id, ctx.viewer),
+    playbooks: (_p, _a, ctx) => scoped("playbooks", ctx.viewer),
+    processingJobs: (_p, { status }, ctx) => scoped("jobs", ctx.viewer).filter((j) => !status || j.status === status),
+    auditTrail: (_p, { first = 50 }, ctx) => scoped("audit", ctx.viewer).slice(0, first),
+    sprintCreationCount: () => db.sprintCreationCount,
+    evidenceSpans: (_p, _a, ctx) => scoped("evidence", ctx.viewer),
+    dataMode: () => modeStatus(),
+  },
+
+  Mutation: {
+    reviewEvidence: (_p, { input }, ctx) => reviewEvidence(ctx.viewer, input),
+    startExecutionSprint: (_p, { input }, ctx) => startExecutionSprint(ctx.viewer, input),
+    fulfillPromise: (_p, { input }, ctx) => fulfillPromise(ctx.viewer, input),
+    correctVerificationCall: (_p, { input }, ctx) => correctVerificationCall(ctx.viewer, input),
+    publishPlaybookVersion: (_p, { input }, ctx) => publishPlaybookVersion(ctx.viewer, input),
+    replayProcessingJob: (_p, { jobId }, ctx) => replayProcessingJob(ctx.viewer, jobId),
+    ingestCallJoynaEvent: async (_p, { input }, ctx) => {
+      assertTenant(ctx.viewer, ctx.viewer.agencyId);
+      return ingestEvent({ agencyId: ctx.viewer.agencyId, ...input });
+    },
+    setDataMode: (_p, { mode }, ctx) => {
+      requireRole(ctx.viewer, ["OWNER"]);
+      return reseed(mode);
+    },
+  },
+
+  // Field resolvers for nested relationships
+  Client: {
+    promises: (c) => db.promises.filter((p) => p.clientId === c.id),
+  },
+  Producer: {
+    executionDebts: (p) => db.debts.filter((d) => d.producerId === p.id),
+  },
+  ExecutionDebt: {
+    evidence: (d) => db.evidence.filter((e) => d.evidenceSpanIds.includes(e.id)),
+  },
+  ExecutionSprint: {
+    verificationWindow: (s) => db.windows.find((w) => w.id === s.verificationWindowId) ?? null,
+  },
+};
+
+// Authentication gate: every resolver except `viewer` requires an authenticated
+// viewer. A missing/unknown x-user-id yields ctx.viewer === null → UNAUTHENTICATED.
+const AUTH_EXEMPT = new Set(["viewer"]);
+for (const kind of ["Query", "Mutation"]) {
+  for (const [field, fn] of Object.entries(resolvers[kind])) {
+    if (AUTH_EXEMPT.has(field)) continue;
+    resolvers[kind][field] = (parent, args, ctx, info) => {
+      if (!ctx.viewer) {
+        throw new GraphQLError("Unauthenticated — provide a valid x-user-id (dev auth stub).", { extensions: { code: "UNAUTHENTICATED" } });
+      }
+      return fn(parent, args, ctx, info);
+    };
+  }
+}
+
+export const schema = createSchema({ typeDefs, resolvers });
+export { notFound };

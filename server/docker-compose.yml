@@ -1,0 +1,22 @@
+# Real PostgreSQL for the ISL Performance Compiler backend.
+#   docker compose up -d          → Postgres 16 on localhost:5433
+#   DATABASE_URL=postgres://isl:isl@localhost:5433/isl DB=postgres npm run dev
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: isl-postgres
+    environment:
+      POSTGRES_USER: isl
+      POSTGRES_PASSWORD: isl
+      POSTGRES_DB: isl
+    ports:
+      - "5433:5432"
+    volumes:
+      - isl_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U isl -d isl"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+volumes:
+  isl_pgdata:

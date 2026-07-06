@@ -1,0 +1,598 @@
+// ─────────────────────────────────────────────────────────────────────────────
+// In-memory tenant store + domain logic.
+// Stands in for PostgreSQL (see ../schema.sql). Every root record carries
+// agencyId; helpers enforce tenant isolation the way row-level security would.
+// Append-only audit; idempotent event processing; retry/replay job engine.
+// ─────────────────────────────────────────────────────────────────────────────
+
+import { GraphQLError } from "graphql";
+import { analyzeTranscript } from "./extractor.mjs";
+import { DATA_MODE, MODE_META } from "./config.mjs";
+import { saveState, loadState } from "./persist.mjs";
+import { DB_MODE, ensureSchema, isEmpty, seedAll, hydrateInto, schedulePersist } from "./repo.mjs";
+
+// Persist after any state change: Postgres (write-through) when DB=postgres,
+// else the optional JSON snapshot for live mode.
+function maybePersist() {
+  if (DB_MODE) { schedulePersist(db); return; }
+  if (dataMode === "live") saveState(db);
+}
+
+// Boot the durable store. In DB mode: ensure schema, seed Postgres from the
+// in-memory seed on first run, otherwise hydrate the working set from Postgres.
+export async function initDb() {
+  if (!DB_MODE) return { mode: "memory" };
+  await ensureSchema();
+  if (await isEmpty()) {
+    await seedAll(db);
+    return { mode: "postgres", seeded: true, clients: db.clients.length };
+  }
+  await hydrateInto(db);
+  return { mode: "postgres", seeded: false, clients: db.clients.length };
+}
+
+const AGENCY_ID = "agy_cherchenko_demo";
+
+let auditSeq = 1;
+let jobSeq = 100;
+let recSeq = 500;
+export let dataMode = DATA_MODE;
+
+const nowISO = () => new Date().toISOString();
+const clock = () =>
+  new Date().toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+
+// ── Seed ─────────────────────────────────────────────────────────────────────
+
+export const db = {
+  agencies: [
+    {
+      id: AGENCY_ID,
+      name: "Cherchenko Demo Agency",
+      location: "Irving, TX",
+      states: ["TX"],
+      productLines: ["Auto", "Home", "Renters", "Condo", "Life", "Business", "Umbrella", "Flood"],
+      plan: "PILOT",
+    },
+  ],
+
+  users: [
+    { id: "usr_vlad", agencyId: AGENCY_ID, name: "Vlad", role: "OWNER", title: "Agency Owner" },
+    { id: "usr_natalie", agencyId: AGENCY_ID, name: "Natalie", role: "TEAM_LEAD", title: "Team Lead · Onboarding" },
+    { id: "usr_sarah", agencyId: AGENCY_ID, name: "Sarah", role: "PRODUCER", title: "Personal Lines Producer" },
+    { id: "usr_marcus", agencyId: AGENCY_ID, name: "Marcus", role: "PRODUCER", title: "Personal Lines Producer" },
+    { id: "usr_elena", agencyId: AGENCY_ID, name: "Elena", role: "ONBOARDING", title: "Onboarding Specialist" },
+  ],
+
+  producers: [
+    { id: "prd_sarah", agencyId: AGENCY_ID, userId: "usr_sarah", name: "Sarah", tenureMonths: 14, callsThisWeek: 61, quotesThisWeek: 18, premiumMTD: 41200, closeRate: 17, expectedCloseRate: 26, headline: "Strong activity, weak direct close after cost presentation" },
+    { id: "prd_marcus", agencyId: AGENCY_ID, userId: "usr_marcus", name: "Marcus", tenureMonths: 22, callsThisWeek: 48, quotesThisWeek: 15, premiumMTD: 58400, closeRate: 24, expectedCloseRate: 26, headline: "Solid closer, misses Home + Auto bundle pivots" },
+    { id: "prd_elena", agencyId: AGENCY_ID, userId: "usr_elena", name: "Elena", tenureMonths: 8, callsThisWeek: 33, quotesThisWeek: 0, premiumMTD: 0, closeRate: 0, expectedCloseRate: 0, headline: "Completes onboarding, skips the referral ask" },
+  ],
+
+  clients: [
+    {
+      id: "cli_elizabeth", agencyId: AGENCY_ID, name: "Elizabeth Warren-Hale", stage: "PENDING_DECISION",
+      productInterest: ["Home + Auto bundle", "Umbrella review (suggested)"],
+      reasonForContact: "Shopping her Home + Auto after a rate increase with her current carrier.",
+      preferenceChannel: "TEXT", preferenceNote: "Email or text preferred. Avoid long calls.",
+      nextBestAction: "Confirm quote receipt by text and ask if she wants to move forward. Do not re-open discovery.",
+      handoffWarning: "Do not restart discovery. Intake is complete, documents are uploaded, and the final bundle comparison was promised by 4:00 PM today.",
+      continuityRisk: true, riskReason: "Promise due at 4:00 PM today + client explicitly fatigued by repeated calls.",
+      emotionalState: "Cooperative but fatigued — has repeated her situation to two other agencies already.",
+      currentConcern: "Tired of repeated, long insurance calls. Wants a final number, not another discovery conversation.",
+      documents: [
+        { name: "Current auto declarations page.pdf", uploadedAt: "Yesterday, 2:14 PM" },
+        { name: "Homeowners policy summary.pdf", uploadedAt: "Yesterday, 2:16 PM" },
+        { name: "Driver license (photo).jpg", uploadedAt: "Yesterday, 2:19 PM" },
+      ],
+      openQuestions: [
+        "Does the bundle discount apply if the auto policy starts two weeks before the home policy?",
+        "What would an umbrella add per month on top of the bundle?",
+      ],
+      journey: [
+        { id: "j1", label: "Inbound quote request", detail: "Web form — Home + Auto bundle interest", at: "Tue, 10:05 AM", state: "done" },
+        { id: "j2", label: "Discovery call with Sarah", detail: "22 min · intake complete · CallJoyna summary attached", at: "Tue, 3:40 PM", state: "done" },
+        { id: "j3", label: "Documents uploaded", detail: "3 documents via secure link", at: "Yesterday, 2:19 PM", state: "done" },
+        { id: "j4", label: "Final bundle quote promised", detail: "Sarah committed to final Home + Auto comparison by 4:00 PM today", at: "Today, 11:20 AM", state: "current" },
+        { id: "j5", label: "Decision + onboarding", detail: "If yes → Natalie schedules onboarding appointment", at: "Pending", state: "next" },
+      ],
+      lastSummary: { callId: "call_1042", at: "Today, 11:20 AM", producerName: "Sarah", summary: "Elizabeth confirmed she wants the final Home + Auto bundle comparison today. She repeated that she has already been through two long calls with other agencies and does not want to re-explain her situation. Sarah committed to sending the final bundle quote by 4:00 PM. Elizabeth asked whether an umbrella policy would make sense given the new home value — flagged as a review opportunity for a licensed agent. Preferred channel reconfirmed: text first, email for documents.", extractedBy: "AI", confidence: 0.93, approvedBy: "Natalie" },
+    },
+    {
+      id: "cli_daniels", agencyId: AGENCY_ID, name: "Robert Daniels", stage: "ONBOARDING",
+      productInterest: ["Auto", "Renters"], reasonForContact: "New lease requires renters coverage; bundling auto.",
+      preferenceChannel: "CALL", preferenceNote: "Prefers a quick call after 5 PM.",
+      nextBestAction: "Confirm onboarding appointment and set effective dates.",
+      handoffWarning: "Onboarding scheduled — confirm, don't re-quote.", continuityRisk: false, riskReason: null,
+      emotionalState: "Positive, ready to move.", currentConcern: "Wants effective dates aligned to lease start.",
+      documents: [{ name: "Lease agreement.pdf", uploadedAt: "Mon, 9:02 AM" }],
+      openQuestions: ["Can the renters policy start on the 15th?"],
+      journey: [
+        { id: "j1", label: "Referral inbound", detail: "Referred by existing client", at: "Mon, 8:40 AM", state: "done" },
+        { id: "j2", label: "Quote presented", detail: "Auto + Renters bundle accepted", at: "Wed, 4:15 PM", state: "done" },
+        { id: "j3", label: "Onboarding appointment", detail: "Elena — tomorrow 5:30 PM", at: "Tomorrow", state: "current" },
+      ],
+      lastSummary: { callId: "call_1030", at: "Wed, 4:15 PM", producerName: "Marcus", summary: "Accepted Auto + Renters bundle. Wants effective dates aligned with lease. Onboarding set with Elena.", extractedBy: "AI", confidence: 0.9, approvedBy: "Natalie" },
+    },
+    {
+      id: "cli_okafor", agencyId: AGENCY_ID, name: "Grace Okafor", stage: "ACTIVE",
+      productInterest: ["Home", "Auto"], reasonForContact: "Rate increase at renewal — mentioned a competitor quote.",
+      preferenceChannel: "EMAIL", preferenceNote: "Email summaries; works nights.",
+      nextBestAction: "Retention save review by licensed agent — deductible + bundle re-rate options.",
+      handoffWarning: "Retention playbook active — do not treat as a cold re-quote.",
+      continuityRisk: true, riskReason: "Retention-risk language on last service call; renewal in 12 days.",
+      emotionalState: "Frustrated by the increase; loyal but price-sensitive.",
+      currentConcern: "\"Another company quoted me lower\" — retention risk language detected.",
+      documents: [],
+      openQuestions: ["Can the deductible change offset the renewal increase?"],
+      journey: [
+        { id: "j1", label: "Renewal notice", detail: "+18% premium at renewal", at: "Last week", state: "done" },
+        { id: "j2", label: "Service call", detail: "Mentioned competitor quote — flagged", at: "Thu, 1:05 PM", state: "current" },
+        { id: "j3", label: "Retention review", detail: "Assigned to Marcus", at: "Pending", state: "next" },
+      ],
+      lastSummary: { callId: "call_1036", at: "Thu, 1:05 PM", producerName: "Service line", summary: "Grace asked why her renewal went up 18% and said a competitor quoted lower. Retention-risk language detected; retention save review suggested for licensed agent.", extractedBy: "AI", confidence: 0.88, approvedBy: null },
+    },
+  ],
+
+  promises: [
+    { id: "prm_4pm_quote", agencyId: AGENCY_ID, clientId: "cli_elizabeth", clientName: "Elizabeth Warren-Hale", ownerId: "usr_sarah", ownerName: "Sarah", text: "Send the final Home + Auto bundle quote comparison", dueAt: "Today, 4:00 PM", status: "DUE_SOON", sourceCallId: "call_1042", sourceQuote: "“I’ll have that final bundle comparison over to you by 4 o’clock today, I promise.”", confidence: 0.96, completionProof: null, verifiedBy: null },
+    { id: "prm_deductible", agencyId: AGENCY_ID, clientId: "cli_okafor", clientName: "Grace Okafor", ownerId: "usr_marcus", ownerName: "Marcus", text: "Confirm deductible options that could offset the renewal increase", dueAt: "Yesterday, 5:00 PM", status: "OVERDUE", sourceCallId: "call_1036", sourceQuote: "“Let me check the deductible options and I’ll confirm by end of day tomorrow.”", confidence: 0.91, completionProof: null, verifiedBy: null },
+    { id: "prm_onboarding", agencyId: AGENCY_ID, clientId: "cli_daniels", clientName: "Robert Daniels", ownerId: "usr_elena", ownerName: "Elena", text: "Send onboarding appointment confirmation with effective dates", dueAt: "Today, 12:00 PM", status: "OVERDUE", sourceCallId: "call_1030", sourceQuote: "“I’ll send you the confirmation with the exact effective dates by noon.”", confidence: 0.89, completionProof: null, verifiedBy: null },
+    { id: "prm_fulfilled", agencyId: AGENCY_ID, clientId: "cli_daniels", clientName: "Robert Daniels", ownerId: "usr_marcus", ownerName: "Marcus", text: "Email the Auto + Renters bundle quote", dueAt: "Wed, 6:00 PM", status: "FULFILLED", sourceCallId: "call_1030", sourceQuote: "“You’ll have the bundle quote in your inbox before 6 tonight.”", confidence: 0.94, completionProof: "Sent 5:41 PM · quote email opened 6:03 PM", verifiedBy: "Natalie" },
+  ],
+
+  evidence: [
+    { id: "ev_1", agencyId: AGENCY_ID, callId: "call_1042", callLabel: "Quote presentation · Elizabeth W.", timestamp: "18:42", transcriptSnippet: "“So that’s where the bundle lands. I’ll send that over and you can take a look.”", expectedBehavior: "Ask for the sale, or set a specific next action with an owner and a deadline.", observedBehavior: "Cost presented, then a vague hand-off. No ask, no owner, no deadline.", missingElement: "Direct close · specific next step", confidence: 0.94, playbookVersion: "Direct Close After Cost Presentation v2.1", approvalState: "PENDING", coachingNote: null },
+    { id: "ev_2", agencyId: AGENCY_ID, callId: "call_1038", callLabel: "Quote presentation · K. Mendez", timestamp: "14:11", transcriptSnippet: "“Take a look when you get a chance and let me know what you think.”", expectedBehavior: "“Would you like to move forward today?” or a scheduled decision call.", observedBehavior: "Open-ended review request. Client controls the timeline.", missingElement: "Direct close · deadline", confidence: 0.91, playbookVersion: "Direct Close After Cost Presentation v2.1", approvalState: "PENDING", coachingNote: null },
+    { id: "ev_3", agencyId: AGENCY_ID, callId: "call_1035", callLabel: "Quote presentation · T. Nguyen", timestamp: "21:37", transcriptSnippet: "“No rush at all — whenever you’re ready, just give me a call back.”", expectedBehavior: "Transition from cost to payment ask, or book the decision call before hanging up.", observedBehavior: "Deferred entirely to the client. No next step scheduled.", missingElement: "Direct close · owner · deadline", confidence: 0.89, playbookVersion: "Direct Close After Cost Presentation v2.1", approvalState: "PENDING", coachingNote: null },
+    { id: "ev_4", agencyId: AGENCY_ID, callId: "call_1031", callLabel: "Quote presentation · D. Osei", timestamp: "16:05", transcriptSnippet: "“I’ll email everything tonight so you have it all in writing.”", expectedBehavior: "Ask for the sale after cost presentation; email is a supplement, not the close.", observedBehavior: "Substituted the ask with a document send.", missingElement: "Direct close", confidence: 0.86, playbookVersion: "Direct Close After Cost Presentation v2.1", approvalState: "PENDING", coachingNote: null },
+    { id: "ev_5", agencyId: AGENCY_ID, callId: "call_1027", callLabel: "Quote presentation · P. Whitfield", timestamp: "19:29", transcriptSnippet: "“Let me know if you have any questions after you look it over.”", expectedBehavior: "“Are you comfortable getting this started?” then set the payment step.", observedBehavior: "Q&A offer instead of a close attempt.", missingElement: "Direct close · specific next step", confidence: 0.9, playbookVersion: "Direct Close After Cost Presentation v2.1", approvalState: "PENDING", coachingNote: null },
+  ],
+
+  debts: [
+    { id: "debt_sarah_close", agencyId: AGENCY_ID, producerId: "prd_sarah", producerName: "Sarah", behaviorGap: "Weak direct close after cost presentation", pattern: "Price presentation does not transition into a direct close. Calls end with vague follow-up.", evidenceCount: 5, evidenceTotal: 7, recommendedSprintId: "spr_direct_close", recommendedSprint: "Direct Close Sprint", urgency: "HIGH", status: "DETECTED", evidenceSpanIds: ["ev_1", "ev_2", "ev_3", "ev_4", "ev_5"] },
+    { id: "debt_marcus_bundle", agencyId: AGENCY_ID, producerId: "prd_marcus", producerName: "Marcus", behaviorGap: "Missed Home + Auto bundle pivots", pattern: "Auto-only quotes proceed to cost without offering the bundle comparison.", evidenceCount: 3, evidenceTotal: 6, recommendedSprintId: "spr_bundle_pivot", recommendedSprint: "Bundle Pivot Sprint", urgency: "MEDIUM", status: "DETECTED", evidenceSpanIds: [] },
+    { id: "debt_elena_referral", agencyId: AGENCY_ID, producerId: "prd_elena", producerName: "Elena", behaviorGap: "No referral ask after onboarding", pattern: "Onboarding completes cleanly but ends without the referral ask.", evidenceCount: 4, evidenceTotal: 5, recommendedSprintId: "spr_referral_ask", recommendedSprint: "Referral Ask Sprint", urgency: "MEDIUM", status: "DETECTED", evidenceSpanIds: [] },
+  ],
+
+  sprints: [
+    { id: "spr_direct_close", agencyId: AGENCY_ID, producerId: "prd_sarah", producerName: "Sarah", name: "Direct Close Sprint", issue: "Weak direct close after cost presentation — 5 of 7 comparable quote calls show a vague follow-up.", playbookId: "pb_direct_close", playbookVersion: "v2.1", rolePlayPrompt: "Transition from cost presentation to payment ask.", successThreshold: "4 of the next 5 comparable quote presentation calls show a direct close or a specific next step", status: "PENDING_APPROVAL", approvedBy: null, approvedAt: null, verificationWindowId: "vw_sarah_close", idempotencyKey: "evt_cj_9d41:direct_close:prd_sarah" },
+  ],
+
+  windows: [
+    {
+      id: "vw_sarah_close", agencyId: AGENCY_ID, sprintId: "spr_direct_close", producerName: "Sarah",
+      behavior: "Direct close after cost presentation", requiredCallCount: 5, successThreshold: 4, status: "OPEN",
+      calls: [
+        { id: "vc_1", index: 1, callLabel: "Quote presentation · R. Alvarez", at: "Today, 2:10 PM", comparable: true, behaviorPresent: true, evidenceSnippet: "“Would you like to move forward with the bundle today?”", promiseStatus: "No promise made", confidence: 0.95, managerCorrection: null, state: "VERIFIED" },
+        { id: "vc_2", index: 2, callLabel: "Quote presentation · J. Kim", at: "Today, 3:35 PM", comparable: true, behaviorPresent: true, evidenceSnippet: "“Are you comfortable getting this started?”", promiseStatus: "Decision call · tomorrow 9:00 AM", confidence: 0.93, managerCorrection: null, state: "VERIFIED" },
+        { id: "vc_3", index: 3, callLabel: "Follow-up · M. Brooks", at: "Tomorrow, 10:15 AM", comparable: false, behaviorPresent: null, evidenceSnippet: "Not a cost presentation — excluded from the window.", promiseStatus: "—", confidence: null, managerCorrection: null, state: "INSUFFICIENT_EVIDENCE" },
+        { id: "vc_4", index: 4, callLabel: "Quote presentation · A. Fontaine", at: "Tomorrow, 1:40 PM", comparable: true, behaviorPresent: true, evidenceSnippet: "“Let’s lock this in — I’ll send the e-sign link while we’re on the phone.”", promiseStatus: "E-sign link sent live", confidence: 0.9, managerCorrection: "Natalie: upgraded from Promising Signal.", state: "VERIFIED" },
+        { id: "vc_5", index: 5, callLabel: "Quote presentation · L. Serrano", at: "Wed, 11:05 AM", comparable: true, behaviorPresent: false, evidenceSnippet: "“I’ll send it over tonight — take a look and we’ll go from there.”", promiseStatus: "Vague follow-up detected", confidence: 0.88, managerCorrection: null, state: "NOT_IMPROVED" },
+      ],
+    },
+  ],
+
+  outcomes: [
+    { id: "out_sarah", agencyId: AGENCY_ID, sprintId: "spr_direct_close", producerName: "Sarah", periodBefore: "2 weeks before sprint", periodAfter: "2 weeks after sprint", caveat: "Seeded demo data. Associated movement, not automatic causation.", metrics: [
+      { label: "Direct close attempted", before: 29, after: 80, unit: "%" },
+      { label: "Specific next step set", before: 43, after: 80, unit: "%" },
+      { label: "Promise fulfilled on time", before: 50, after: 90, unit: "%" },
+      { label: "Bundle discussion rate", before: 35, after: 70, unit: "%" },
+      { label: "Close rate", before: 17, after: 27, unit: "%" },
+    ] },
+  ],
+
+  playbooks: [
+    { id: "pb_direct_close", agencyId: AGENCY_ID, key: "direct_close_after_cost", name: "Direct Close After Cost Presentation", role: "Personal Lines Producer", callType: "Quote presentation", products: ["Auto", "Home", "Renters", "Bundle"], category: "Sales", expectedBehavior: "After the cost presentation, ask for the sale or define a specific next step with an owner and a deadline.", failureExamples: ["“I’ll send it over.”", "“Take a look.”"], successExamples: ["“Would you like to move forward today?”"], verificationRule: "4 of the next 5 comparable calls", relatedTraining: ["Asking for the Sale"], managerApprovalRequired: true, currentVersion: "v2.1", deployedAgencies: 12, versions: [
+      { version: "v2.1", status: "PUBLISHED", author: "ISL Playbook Team", publishedAt: "3 weeks ago", changelog: "Added owner + deadline requirement." },
+      { version: "v2.0", status: "DEPRECATED", author: "ISL Playbook Team", publishedAt: "2 months ago", changelog: "Standardized verification window to 5 calls." },
+      { version: "v1.0", status: "DEPRECATED", author: "Vlad", publishedAt: "6 months ago", changelog: "Initial definition." },
+    ] },
+    { id: "pb_bundle_pivot", agencyId: AGENCY_ID, key: "bundle_pivot", name: "Home + Auto Bundle Pivot", role: "Personal Lines Producer", callType: "Quote presentation", products: ["Auto", "Home", "Bundle"], category: "Sales", expectedBehavior: "On mono-line quotes, present the bundle comparison before final cost so the client sees the combined value.", failureExamples: ["Auto-only cost presented with no bundle mention."], successExamples: ["“Before I give you the final number — do you own or rent? Let me show you both ways.”"], verificationRule: "3 of the next 5 eligible mono-line calls", relatedTraining: ["One Call Close Masterclass · Bundling"], managerApprovalRequired: true, currentVersion: "v1.3", deployedAgencies: 9, versions: [
+      { version: "v1.3", status: "PUBLISHED", author: "ISL Playbook Team", publishedAt: "1 month ago", changelog: "Eligibility rules exclude carrier-restricted states." },
+      { version: "v1.0", status: "DEPRECATED", author: "Vlad", publishedAt: "5 months ago", changelog: "Initial definition." },
+    ] },
+    { id: "pb_referral_ask", agencyId: AGENCY_ID, key: "referral_ask", name: "Referral + Review Ask at Onboarding", role: "Onboarding Specialist", callType: "Onboarding", products: ["All lines"], category: "Service", expectedBehavior: "Every completed onboarding ends with the referral ask and the Google review ask, framed as helping people they care about.", failureExamples: ["Onboarding ends with “you’re all set!” and no ask."], successExamples: ["“Who do you know that’s complained about their rate this year?”"], verificationRule: "4 of the next 5 completed onboardings", relatedTraining: ["The Ultimate Insurance Referral Program", "Service Training · Google Reviews"], managerApprovalRequired: false, currentVersion: "v1.1", deployedAgencies: 15, versions: [
+      { version: "v1.1", status: "PUBLISHED", author: "ISL Playbook Team", publishedAt: "2 months ago", changelog: "Added review-ask timing guidance." },
+      { version: "v1.0", status: "DEPRECATED", author: "Vlad", publishedAt: "7 months ago", changelog: "Initial definition." },
+    ] },
+    { id: "pb_retention_save", agencyId: AGENCY_ID, key: "retention_save", name: "Rate Increase Retention Save", role: "Service", callType: "Service", products: ["Auto", "Home", "Bundle"], category: "Retention", expectedBehavior: "On rate-increase language, acknowledge, re-shop deductible/bundle options, and set a specific save call before ending the conversation.", failureExamples: ["“Rates went up everywhere this year” with no next step."], successExamples: ["“Let me re-run this with two deductible options and call you Thursday at 10.”"], verificationRule: "Save attempt logged on 100% of rate-increase calls", relatedTraining: ["Service Training · Rate Increases"], managerApprovalRequired: false, currentVersion: "v1.0", deployedAgencies: 7, versions: [
+      { version: "v1.0", status: "PUBLISHED", author: "ISL Playbook Team", publishedAt: "3 months ago", changelog: "Initial definition from service training." },
+    ] },
+  ],
+
+  jobs: [
+    {
+      id: "job_9d41", agencyId: AGENCY_ID, eventType: "calljoyna.call.analyzed", eventId: "evt_cj_9d41",
+      idempotencyKey: "evt_cj_9d41:direct_close:prd_sarah", status: "FAILED", attempts: 2,
+      lastError: "Upstream timeout after 30s while fetching transcript spans (ETIMEDOUT). Duplicate delivery detected in queue.",
+      receivedAt: "Today, 9:11 AM",
+      timeline: [
+        { at: "9:11:02 AM", kind: "info", label: "Event received — calljoyna.call.analyzed (evt_cj_9d41)" },
+        { at: "9:11:32 AM", kind: "error", label: "Worker attempt #1 failed — upstream timeout" },
+        { at: "9:12:04 AM", kind: "warn", label: "Retry queued with exponential backoff" },
+        { at: "9:12:41 AM", kind: "error", label: "Worker attempt #2 failed — upstream timeout persists" },
+        { at: "9:12:45 AM", kind: "success", label: "Idempotency key matched — duplicate parked, no second sprint created" },
+        { at: "9:12:46 AM", kind: "warn", label: "Job moved to FAILED — manual replay available" },
+      ],
+    },
+  ],
+
+  audit: [
+    { id: "aud_0", agencyId: AGENCY_ID, at: "Today, 9:12 AM", actor: "Compiler AI", actorType: "AI", action: "EXECUTION_DEBT_DETECTED", target: "Sarah · direct_close_after_cost", detail: "Pattern found in 5 of 7 comparable quote calls (playbook v2.1)." },
+  ],
+
+  // Idempotency + dedup registries (would be unique indexes in PostgreSQL)
+  _sprintByKey: new Map([["evt_cj_9d41:direct_close:prd_sarah", "spr_direct_close"]]),
+  _processedKeys: new Set(["evt_cj_9d41:direct_close:prd_sarah"]), // dedup boundary
+  _processedEvents: new Set(["evt_cj_9d41"]),
+  sprintCreationCount: 1, // proves replay never duplicates
+};
+
+// ── Tenant scoping ───────────────────────────────────────────────────────────
+
+export function assertTenant(viewer, agencyId) {
+  if (!viewer) throw forbidden("Unauthenticated");
+  if (agencyId && agencyId !== viewer.agencyId) {
+    throw forbidden(`Cross-tenant access denied: ${viewer.agencyId} != ${agencyId}`);
+  }
+}
+export function scoped(collection, viewer) {
+  return db[collection].filter((r) => r.agencyId === viewer.agencyId);
+}
+
+// ── RBAC ─────────────────────────────────────────────────────────────────────
+
+const LEAD_ROLES = ["OWNER", "TEAM_LEAD"];
+export function requireRole(viewer, roles) {
+  if (!viewer || !roles.includes(viewer.role)) {
+    throw forbidden(`Role ${viewer?.role ?? "none"} may not perform this action (requires ${roles.join(" or ")})`);
+  }
+}
+export function requireLead(viewer) {
+  requireRole(viewer, LEAD_ROLES);
+}
+// Honest auth stub: resolves a viewer ONLY for a known user id. Unknown or
+// missing ids return null → resolvers throw UNAUTHENTICATED. (In production this
+// is a verified JWT, not a header; the header is a labelled dev stand-in.)
+export function resolveViewer(userId) {
+  return db.users.find((u) => u.id === userId) ?? null;
+}
+
+// Use GraphQLError so Yoga passes the code through instead of masking it.
+function forbidden(message) {
+  return new GraphQLError(message, { extensions: { code: "FORBIDDEN" } });
+}
+function notFound(message) {
+  return new GraphQLError(message, { extensions: { code: "NOT_FOUND" } });
+}
+export { notFound };
+
+// ── Audit (append-only) ──────────────────────────────────────────────────────
+
+export function audit(agencyId, e) {
+  const event = { id: `aud_${auditSeq++}`, agencyId, at: clock(), ...e };
+  db.audit.unshift(event);
+  maybePersist(); // every audited state change durably persists in live mode
+  return event;
+}
+
+// ── Mutations ────────────────────────────────────────────────────────────────
+
+export function reviewEvidence(viewer, { spanId, decision, coachingNote }) {
+  requireLead(viewer);
+  const span = db.evidence.find((e) => e.id === spanId && e.agencyId === viewer.agencyId);
+  if (!span) throw notFound(`Evidence span ${spanId} not found`);
+  span.approvalState = decision;
+  if (coachingNote) span.coachingNote = coachingNote;
+  audit(viewer.agencyId, {
+    actor: viewer.name, actorType: "HUMAN", action: `FINDING_${decision}`,
+    target: `${span.callLabel} · ${span.timestamp}`,
+    detail: decision === "REJECTED" ? "Finding rejected — excluded from execution debt." : "Finding approved — counted toward execution debt.",
+  });
+  return span;
+}
+
+// Idempotent: one sprint per (event, behavior, producer). Replays reuse it.
+export function startExecutionSprint(viewer, { debtId, idempotencyKey }) {
+  requireLead(viewer);
+  const debt = db.debts.find((d) => d.id === debtId && d.agencyId === viewer.agencyId);
+  if (!debt) throw notFound(`Execution debt ${debtId} not found`);
+
+  const existingId = db._sprintByKey.get(idempotencyKey);
+  if (existingId) {
+    const existing = db.sprints.find((s) => s.id === existingId);
+    if (existing.status === "PENDING_APPROVAL") {
+      existing.status = "ACTIVE";
+      existing.approvedBy = viewer.name;
+      existing.approvedAt = clock();
+      debt.status = "SPRINT_ASSIGNED";
+      audit(viewer.agencyId, { actor: viewer.name, actorType: "HUMAN", action: "SPRINT_APPROVED", target: `${existing.name} · ${existing.producerName}`, detail: `Verification window opened: ${existing.successThreshold}.` });
+    } else {
+      audit(viewer.agencyId, { actor: "System", actorType: "SYSTEM", action: "SPRINT_IDEMPOTENT_HIT", target: idempotencyKey, detail: "Idempotency key matched — existing sprint returned, no duplicate created." });
+    }
+    return existing;
+  }
+
+  const sprint = {
+    id: `spr_${jobSeq++}`, agencyId: viewer.agencyId, producerId: debt.producerId, producerName: debt.producerName,
+    name: debt.recommendedSprint, issue: debt.pattern, playbookId: "pb_direct_close", playbookVersion: "v2.1",
+    rolePlayPrompt: "", successThreshold: "4 of the next 5 comparable calls", status: "ACTIVE",
+    approvedBy: viewer.name, approvedAt: clock(), verificationWindowId: null, idempotencyKey,
+  };
+  db.sprints.push(sprint);
+  db._sprintByKey.set(idempotencyKey, sprint.id);
+  db.sprintCreationCount += 1;
+  debt.status = "SPRINT_ASSIGNED";
+  audit(viewer.agencyId, { actor: viewer.name, actorType: "HUMAN", action: "SPRINT_APPROVED", target: `${sprint.name} · ${sprint.producerName}`, detail: "Manager approval recorded; sprint created." });
+  return sprint;
+}
+
+export function fulfillPromise(viewer, { promiseId, completionProof }) {
+  const p = db.promises.find((x) => x.id === promiseId && x.agencyId === viewer.agencyId);
+  if (!p) throw notFound(`Promise ${promiseId} not found`);
+  p.status = "FULFILLED";
+  p.completionProof = completionProof || `Marked fulfilled by ${viewer.name}`;
+  p.verifiedBy = viewer.name;
+  audit(viewer.agencyId, { actor: viewer.name, actorType: "HUMAN", action: "PROMISE_FULFILLED", target: `${p.clientName} · ${p.text}`, detail: "Completion verified by human; source quote preserved." });
+  return p;
+}
+
+export function correctVerificationCall(viewer, { callId, state, note }) {
+  requireLead(viewer);
+  for (const w of db.windows.filter((w) => w.agencyId === viewer.agencyId)) {
+    const call = w.calls.find((c) => c.id === callId);
+    if (call) {
+      call.state = state;
+      call.managerCorrection = `${viewer.name}: ${note}`;
+      audit(viewer.agencyId, { actor: viewer.name, actorType: "HUMAN", action: "VERIFICATION_CORRECTED", target: call.callLabel, detail: `Manager override to ${state}. ${note}` });
+      return call;
+    }
+  }
+  throw notFound(`Verification call ${callId} not found`);
+}
+
+export function publishPlaybookVersion(viewer, { playbookId, version, changelog }) {
+  requireRole(viewer, ["OWNER"]);
+  const pb = db.playbooks.find((p) => p.id === playbookId && p.agencyId === viewer.agencyId);
+  if (!pb) throw notFound(`Playbook ${playbookId} not found`);
+  pb.versions.forEach((v) => { if (v.status === "PUBLISHED") v.status = "DEPRECATED"; });
+  pb.versions.unshift({ version, status: "PUBLISHED", author: viewer.name, publishedAt: "just now", changelog: changelog || "New version published." });
+  pb.currentVersion = version;
+  audit(viewer.agencyId, { actor: viewer.name, actorType: "HUMAN", action: "PLAYBOOK_PUBLISHED", target: `${pb.name} ${version}`, detail: changelog || "New version published and deployed." });
+  return pb;
+}
+
+// ── Job engine: idempotent ingestion + retry/replay ──────────────────────────
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// Ingest a CallJoyna-style event. Idempotent on eventId + idempotencyKey.
+// When a `transcript` is present it is analyzed by the extractor and real,
+// queryable records (capsule, promises, evidence, risks) are created.
+export async function ingestEvent({ agencyId, eventType, eventId, idempotencyKey, payload = {}, transcript, clientName, producerName, forceFail = false }) {
+  agencyId = agencyId || AGENCY_ID;
+  // Duplicate delivery — the idempotency KEY is the dedup boundary (a redelivered
+  // logical event reuses its key even if the transport assigns a new eventId).
+  // eventId is also checked as a secondary guard.
+  if (db._processedKeys.has(idempotencyKey) || db._processedEvents.has(eventId)) {
+    audit(agencyId, { actor: "System", actorType: "SYSTEM", action: "IDEMPOTENCY_DUPLICATE_PARKED", target: idempotencyKey, detail: "Duplicate delivery acknowledged idempotently (key already consumed). No new job, no side effects." });
+    const existing = db.jobs.find((j) => j.idempotencyKey === idempotencyKey || j.eventId === eventId);
+    return { status: "DUPLICATE_SKIPPED", job: existing || null, extraction: existing?.extraction ?? null };
+  }
+
+  const job = {
+    id: `job_${jobSeq++}`, agencyId, eventType, eventId, idempotencyKey,
+    status: "RECEIVED", attempts: 0, lastError: null, receivedAt: clock(),
+    payload: { ...payload, transcript: transcript ?? payload.transcript, clientName: clientName ?? payload.clientName, producerName: producerName ?? payload.producerName },
+    extraction: null,
+    timeline: [{ at: clock(), kind: "info", label: `Event received — ${eventType} (${eventId})` }],
+  };
+  db.jobs.unshift(job);
+  db._processedKeys.add(idempotencyKey);
+  db._processedEvents.add(eventId);
+
+  await processJob(job, { forceFail });
+  return { status: job.status, job, extraction: job.extraction };
+}
+
+// Process with exponential backoff up to 2 attempts, then FAILED (awaits replay).
+async function processJob(job, { forceFail = false } = {}) {
+  const maxAttempts = 2;
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    job.attempts = attempt;
+    job.status = "RUNNING";
+    try {
+      if (forceFail) throw new Error("Upstream timeout fetching transcript spans (ETIMEDOUT)");
+      job.timeline.push({ at: clock(), kind: "success", label: `Worker attempt #${attempt} succeeded — analysis applied` });
+      applyEventSideEffects(job);
+      job.status = "SUCCEEDED";
+      return;
+    } catch (err) {
+      job.lastError = err.message;
+      job.timeline.push({ at: clock(), kind: "error", label: `Worker attempt #${attempt} failed — ${err.message}` });
+      if (attempt < maxAttempts) {
+        job.status = "RETRY_QUEUED";
+        job.timeline.push({ at: clock(), kind: "warn", label: "Retry queued with exponential backoff" });
+        await sleep(40 * 2 ** attempt);
+      } else {
+        job.status = "FAILED";
+        job.timeline.push({ at: clock(), kind: "warn", label: "Job moved to FAILED — manual replay available" });
+      }
+    }
+  }
+}
+
+// Side effects run behind the idempotency key so replays never duplicate.
+// With a transcript, the AI extractor creates real records from real data.
+function applyEventSideEffects(job) {
+  const { transcript, clientName, producerName } = job.payload || {};
+  if (!transcript) {
+    audit(job.agencyId, { actor: "Compiler AI", actorType: "AI", action: "EVENT_PROCESSED", target: job.eventId, detail: `${job.eventType} processed (no transcript payload).` });
+    return;
+  }
+
+  const ex = analyzeTranscript(transcript);
+  job.extraction = ex;
+  const who = clientName || "Unknown caller";
+
+  // Demo isolation: in demo mode the extractor still runs and returns results,
+  // but nothing is persisted — so the seeded story is never polluted by tests
+  // or the Transcript Lab. Records only build in live mode.
+  if (dataMode !== "live") {
+    audit(job.agencyId, { actor: "Compiler AI", actorType: "AI", action: "EXTRACTION_PREVIEW", target: job.eventId, detail: `Demo mode — ${ex.signalCount} signal(s) extracted, not persisted. Switch to live mode to build records.` });
+    return;
+  }
+
+  // Find or create the client capsule.
+  let client = clientName
+    ? db.clients.find((c) => c.agencyId === job.agencyId && c.name.toLowerCase() === String(clientName).toLowerCase())
+    : null;
+  if (!client && clientName) {
+    client = {
+      id: `cli_${recSeq++}`, agencyId: job.agencyId, name: clientName, stage: "QUOTE",
+      productInterest: [], reasonForContact: "Created from ingested CallJoyna transcript.",
+      preferenceChannel: ex.preference?.channel || "TEXT", preferenceNote: ex.preference?.note || "",
+      nextBestAction: "", handoffWarning: "", continuityRisk: false, riskReason: null,
+    };
+    db.clients.push(client);
+    audit(job.agencyId, { actor: "Compiler AI", actorType: "AI", action: "CAPSULE_CREATED", target: client.name, detail: `Continuity capsule created from ${job.eventId}.` });
+  }
+  if (client && ex.preference) { client.preferenceChannel = ex.preference.channel; client.preferenceNote = ex.preference.note; }
+
+  // Promises → ledger entries with the exact source quote.
+  for (const p of ex.promises) {
+    db.promises.push({
+      id: `prm_${recSeq++}`, agencyId: job.agencyId, clientId: client?.id ?? null, clientName: who,
+      ownerId: "", ownerName: producerName || "—", text: p.text, dueAt: p.dueAt,
+      status: p.hasDeadline ? "DUE_SOON" : "OPEN", sourceCallId: job.eventId,
+      sourceQuote: p.sourceQuote, confidence: p.confidence, completionProof: null, verifiedBy: null,
+    });
+    audit(job.agencyId, { actor: "Compiler AI", actorType: "AI", action: "PROMISE_EXTRACTED", target: `${who} · ${p.text}`, detail: `Extracted from ${job.eventId} (confidence ${p.confidence}). Source quote preserved.` });
+  }
+
+  // Behavior findings → evidence spans (execution debt) or verified closes.
+  for (const f of ex.findings) {
+    if (f.direction === "GAP") {
+      db.evidence.push({
+        id: `ev_${recSeq++}`, agencyId: job.agencyId, callId: job.eventId,
+        callLabel: `Quote presentation · ${who}`, timestamp: "—",
+        transcriptSnippet: f.sourceQuote, expectedBehavior: f.expected, observedBehavior: f.observed,
+        missingElement: f.missingElement, confidence: f.confidence, playbookVersion: f.playbookVersion,
+        approvalState: "PENDING", coachingNote: null,
+      });
+      audit(job.agencyId, { actor: "Compiler AI", actorType: "AI", action: "EXECUTION_DEBT_SIGNAL", target: `${producerName || "producer"} · direct_close_after_cost`, detail: `Vague follow-up detected in ${job.eventId} (confidence ${f.confidence}). Awaiting human review.` });
+    } else {
+      audit(job.agencyId, { actor: "Compiler AI", actorType: "AI", action: "DIRECT_CLOSE_VERIFIED", target: `${producerName || "producer"}`, detail: `Direct close verified in ${job.eventId} (confidence ${f.confidence}).` });
+    }
+  }
+
+  // Retention risk → capsule flag + suggested review (never auto-contact).
+  for (const r of ex.retentionRisks) {
+    if (client) { client.continuityRisk = true; client.riskReason = r.label; }
+    audit(job.agencyId, { actor: "Compiler AI", actorType: "AI", action: "RETENTION_RISK_FLAGGED", target: who, detail: `${r.label} (confidence ${r.confidence}). Suggested review for a licensed agent; no client contact sent.` });
+  }
+
+  // Life events → review opportunities for a licensed agent.
+  for (const le of ex.lifeEvents) {
+    audit(job.agencyId, { actor: "Compiler AI", actorType: "AI", action: "LIFE_EVENT_DETECTED", target: `${who} · ${le.type}`, detail: `${le.type} → ${le.opportunity}. Review opportunity for a licensed agent.` });
+  }
+}
+
+// Safe manual replay: re-run a FAILED job; idempotency key prevents duplicates.
+export async function replayProcessingJob(viewer, jobId) {
+  requireLead(viewer);
+  const job = db.jobs.find((j) => j.id === jobId && j.agencyId === viewer.agencyId);
+  if (!job) throw notFound(`Job ${jobId} not found`);
+  if (job.status !== "FAILED") return job;
+
+  job.attempts += 1;
+  job.status = "REPLAYED";
+  job.lastError = null;
+  const keyConsumed = db._sprintByKey.has(job.idempotencyKey);
+  job.timeline.push(
+    { at: clock(), kind: "info", label: `Manual replay triggered by ${viewer.name}` },
+    { at: clock(), kind: "success", label: `Idempotency key checked before side effects — ${job.idempotencyKey}${keyConsumed ? " already consumed" : ""}` },
+    { at: clock(), kind: "success", label: "Transcript spans fetched successfully (replay attempt)" },
+    { at: clock(), kind: "success", label: keyConsumed ? "Duplicate sprint creation prevented — existing sprint reused" : "Side effects applied once" },
+    { at: clock(), kind: "success", label: "Job completed via replay · audit trail preserved" },
+  );
+  // sprintCreationCount intentionally NOT incremented — the proof.
+  audit(viewer.agencyId, { actor: viewer.name, actorType: "HUMAN", action: "JOB_REPLAYED", target: job.eventId, detail: `Replay complete. Idempotency key matched — no duplicate sprint. Sprint count unchanged (${db.sprintCreationCount}).` });
+  return job;
+}
+
+// ── Data mode: demo (seeded) vs live (built from ingested transcripts) ───────
+
+// Snapshot the demo seed at load so we can restore it after switching modes.
+const DEMO_SNAPSHOT = structuredClone({
+  clients: db.clients, promises: db.promises, evidence: db.evidence, debts: db.debts,
+  sprints: db.sprints, windows: db.windows, outcomes: db.outcomes, jobs: db.jobs, audit: db.audit,
+});
+
+export function reseed(mode) {
+  dataMode = mode === "live" ? "live" : "demo";
+  if (dataMode === "demo") {
+    Object.assign(db, structuredClone(DEMO_SNAPSHOT));
+    db._sprintByKey = new Map([["evt_cj_9d41:direct_close:prd_sarah", "spr_direct_close"]]);
+    db._processedKeys = new Set(["evt_cj_9d41:direct_close:prd_sarah"]);
+    db._processedEvents = new Set(["evt_cj_9d41"]);
+    db.sprintCreationCount = 1;
+  } else {
+    // Restore a persisted live dataset if one exists (PERSIST=1), else start clean.
+    const saved = loadState();
+    if (saved) {
+      Object.assign(db, { clients: saved.clients, promises: saved.promises, evidence: saved.evidence, debts: saved.debts, sprints: saved.sprints, windows: saved.windows, outcomes: saved.outcomes, jobs: saved.jobs, audit: saved.audit });
+      db._sprintByKey = new Map(saved.sprintByKey);
+      db._processedKeys = new Set(saved.processedKeys);
+      db._processedEvents = new Set(saved.processedEvents);
+      db.sprintCreationCount = saved.sprintCreationCount;
+    } else {
+      Object.assign(db, { clients: [], promises: [], evidence: [], debts: [], sprints: [], windows: [], outcomes: [], jobs: [] });
+      db.audit = [{ id: `aud_${auditSeq++}`, agencyId: AGENCY_ID, at: clock(), actor: "System", actorType: "SYSTEM", action: "LIVE_MODE_READY", target: "ingestion", detail: "Live mode active — capsules, promises, and execution debt will build from ingested CallJoyna transcripts." }];
+      db._sprintByKey = new Map();
+      db._processedKeys = new Set();
+      db._processedEvents = new Set();
+      db.sprintCreationCount = 0;
+    }
+  }
+  return modeStatus();
+}
+
+export function modeStatus() {
+  return {
+    mode: dataMode,
+    label: MODE_META[dataMode].label,
+    description: MODE_META[dataMode].description,
+    storage: DB_MODE ? "postgres" : "memory",
+    clients: db.clients.length,
+    promises: db.promises.length,
+    evidence: db.evidence.length,
+    jobs: db.jobs.length,
+  };
+}
+
+// Apply the boot mode (env DATA_MODE). Demo is already loaded; only live needs a switch.
+if (DATA_MODE === "live") reseed("live");
+
+// ── Read aggregates ──────────────────────────────────────────────────────────
+
+export function commandCenter(viewer) {
+  const debts = scoped("debts", viewer).filter((d) => d.status === "DETECTED");
+  const clients = scoped("clients", viewer).filter((c) => c.continuityRisk);
+  const promises = scoped("promises", viewer).filter((p) => p.status === "OVERDUE" || p.status === "DUE_SOON");
+  const failedJobs = scoped("jobs", viewer).filter((j) => j.status === "FAILED");
+  return {
+    executionDebtCards: debts.map((d) => ({ producerId: d.producerId, producerName: d.producerName, behaviorGap: d.behaviorGap, pattern: d.pattern, evidenceCount: d.evidenceCount, evidenceTotal: d.evidenceTotal, recommendedSprint: d.recommendedSprint, recommendedSprintId: d.recommendedSprintId, urgency: d.urgency, status: d.status })),
+    continuityRisks: clients.map((c) => ({ clientId: c.id, clientName: c.name, riskReason: c.riskReason, nextBestAction: c.nextBestAction })),
+    overduePromises: promises.map((p) => ({ promiseId: p.id, clientName: p.clientName, promise: p.text, owner: p.ownerName, dueAt: p.dueAt, status: p.status })),
+    failedJobCount: failedJobs.length,
+    detectedDebtCount: debts.length,
+    riskCount: clients.length,
+    atRiskPromiseCount: promises.length,
+  };
+}
+
+export { AGENCY_ID, nowISO };

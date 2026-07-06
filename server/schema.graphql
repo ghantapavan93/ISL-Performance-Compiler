@@ -1,0 +1,188 @@
+# ─────────────────────────────────────────────────────────────────────────────
+# ISL Performance Compiler — GraphQL SDL (design artifact)
+# Node.js + GraphQL over PostgreSQL. Viewer context carries {userId, agencyId,
+# roles}; every resolver is tenant-scoped and role-guarded.
+# ─────────────────────────────────────────────────────────────────────────────
+
+enum RoleKey { OWNER TEAM_LEAD PRODUCER SERVICE ONBOARDING }
+enum PromiseStatus { OPEN DUE_SOON OVERDUE FULFILLED ESCALATED }
+enum ApprovalState { PENDING APPROVED EDITED REJECTED }
+enum SprintStatus { PENDING_APPROVAL ACTIVE VERIFYING COMPLETED }
+enum VerificationState { VERIFIED PROMISING_SIGNAL NOT_IMPROVED INSUFFICIENT_EVIDENCE NEEDS_MANAGER_REVIEW AWAITING_CALL }
+enum JobStatus { RECEIVED RUNNING SUCCEEDED FAILED RETRY_QUEUED REPLAYED DUPLICATE_SKIPPED }
+enum ActorType { AI HUMAN SYSTEM }
+
+type Agency { id: ID! name: String! states: [String!]! productLines: [String!]! plan: String! }
+type User { id: ID! name: String! title: String roles: [RoleKey!]! }
+
+type ClientPreference { channel: String! note: String }
+type JourneyStep { id: ID! label: String! detail: String state: String! occurredAt: String }
+type ConversationSummary {
+  id: ID! callId: ID! summary: String!
+  extractedBy: ActorType! confidence: Float
+  approvedBy: User
+}
+type ContinuityCapsule {
+  emotionalState: String
+  currentConcern: String
+  openQuestions: [String!]!
+  nextBestAction: String
+  handoffWarning: String
+  approvedBy: User
+}
+type Client {
+  id: ID! name: String! stage: String!
+  productInterest: [String!]!
+  reasonForContact: String
+  preference: ClientPreference
+  capsule: ContinuityCapsule
+  journey: [JourneyStep!]!
+  lastSummary: ConversationSummary
+  promises: [AgencyPromise!]!
+  continuityRisk: Boolean!
+  riskReason: String
+}
+
+type AgencyPromise {
+  id: ID! client: Client! owner: User!
+  text: String! dueAt: String! status: PromiseStatus!
+  sourceCallId: ID sourceQuote: String confidence: Float
+  escalation: String completionProof: String verifiedBy: User
+}
+
+type Producer {
+  id: ID! user: User! tenureMonths: Int
+  callsThisWeek: Int! quotesThisWeek: Int!
+  closeRate: Float! expectedCloseRate: Float!
+  behaviorScores: [BehaviorScore!]!   # One Call Close axes
+  executionDebts: [ExecutionDebt!]!
+}
+type BehaviorScore { step: String! score: Int! }
+
+type EvidenceSpan {
+  id: ID! callId: ID! callLabel: String! timestamp: String!
+  transcriptSnippet: String!
+  expectedBehavior: String! observedBehavior: String! missingElement: String!
+  confidence: Float! playbookVersion: String!
+  approvalState: ApprovalState! coachingNote: String reviewedBy: User
+}
+
+type ExecutionDebt {
+  id: ID! producer: Producer!
+  behaviorGap: String! pattern: String
+  evidenceCount: Int! evidenceTotal: Int!
+  urgency: String! status: String!
+  evidence: [EvidenceSpan!]!
+  recommendedSprint: ExecutionSprint
+}
+
+type TrainingAsset { id: ID! title: String! source: String! duration: String }
+
+type ExecutionSprint {
+  id: ID! name: String! producer: Producer!
+  issue: String playbookVersion: String!
+  trainingAssets: [TrainingAsset!]!
+  rolePlayPrompt: String
+  successThreshold: String!
+  status: SprintStatus!
+  approvedBy: User approvedAt: String
+  idempotencyKey: String!
+  verificationWindow: VerificationWindow
+}
+
+type VerificationWindow {
+  id: ID! sprint: ExecutionSprint!
+  requiredCallCount: Int! successThreshold: Int!
+  status: String!
+  calls: [VerificationCall!]!
+}
+type VerificationCall {
+  id: ID! callLabel: String! at: String!
+  comparable: Boolean! behaviorPresent: Boolean
+  evidenceSnippet: String promiseStatus: String
+  confidence: Float managerCorrection: String
+  state: VerificationState!
+}
+
+type OutcomeMetric { label: String! before: Float! after: Float! unit: String! }
+type OutcomeSnapshot {
+  id: ID! sprint: ExecutionSprint!
+  periodBefore: String! periodAfter: String!
+  metrics: [OutcomeMetric!]!
+  caveat: String!
+}
+
+type PlaybookVersion { version: String! status: String! changelog: String publishedAt: String author: String }
+type Playbook {
+  id: ID! key: String! name: String! role: String callType: String
+  products: [String!]! category: String
+  expectedBehavior: String!
+  failureExamples: [String!]! successExamples: [String!]!
+  verificationRule: String relatedTraining: [String!]!
+  managerApprovalRequired: Boolean!
+  currentVersion: String! versions: [PlaybookVersion!]!
+  deployedAgencies: Int!
+}
+
+type ProcessingJob {
+  id: ID! eventType: String! eventId: String!
+  idempotencyKey: String! status: JobStatus!
+  attempts: Int! lastError: String receivedAt: String!
+  timeline: [JobTimelineEntry!]!
+}
+type JobTimelineEntry { at: String! kind: String! label: String! }
+
+type AuditEvent {
+  id: ID! at: String! actor: String! actorType: ActorType!
+  action: String! target: String! detail: String
+}
+
+# ── Command center aggregate ─────────────────────────────────────────────────
+
+type ExecutionDebtCard {
+  producerName: String! behaviorGap: String!
+  evidenceCount: Int! recommendedSprint: String! urgency: String!
+}
+type ContinuityRiskCard { clientName: String! riskReason: String! nextBestAction: String! }
+type OverduePromiseCard { clientName: String! promise: String! owner: String! dueAt: String! }
+
+type AgencyCommandCenter {
+  executionDebtCards: [ExecutionDebtCard!]!
+  continuityRisks: [ContinuityRiskCard!]!
+  overduePromises: [OverduePromiseCard!]!
+  failedJobCount: Int!
+}
+
+type Query {
+  viewer: User!
+  agencyCommandCenter(agencyId: ID!): AgencyCommandCenter!
+  client(id: ID!): Client
+  promises(agencyId: ID!, status: PromiseStatus): [AgencyPromise!]!
+  producer(id: ID!): Producer
+  executionDebt(id: ID!): ExecutionDebt
+  sprint(id: ID!): ExecutionSprint
+  verificationWindow(id: ID!): VerificationWindow
+  outcomeSnapshot(id: ID!): OutcomeSnapshot
+  playbooks(agencyId: ID!): [Playbook!]!
+  processingJobs(agencyId: ID!, status: JobStatus): [ProcessingJob!]!
+  auditTrail(agencyId: ID!, first: Int = 50): [AuditEvent!]!
+}
+
+input ReviewEvidenceInput { spanId: ID! decision: ApprovalState! coachingNote: String }
+input StartExecutionSprintInput { debtId: ID! playbookId: ID! idempotencyKey: String! }
+input FulfillPromiseInput { promiseId: ID! completionProof: String! }
+input CorrectVerificationCallInput { callId: ID! state: VerificationState! note: String! }
+
+type Mutation {
+  # Human approval & correction — every mutation writes an AuditEvent.
+  reviewEvidence(input: ReviewEvidenceInput!): EvidenceSpan!
+  startExecutionSprint(input: StartExecutionSprintInput!): ExecutionSprint!  # idempotent on key
+  fulfillPromise(input: FulfillPromiseInput!): AgencyPromise!
+  correctVerificationCall(input: CorrectVerificationCallInput!): VerificationCall!
+  replayProcessingJob(jobId: ID!): ProcessingJob!                            # safe replay
+  publishPlaybookVersion(playbookId: ID!, version: String!): Playbook!
+}
+
+# Mock CallJoyna ingestion (webhook → job):
+#   POST /events/calljoyna  { eventId, callId, producerId, analysis... }
+#   → processing_job keyed by idempotency_key; duplicates are DUPLICATE_SKIPPED.
