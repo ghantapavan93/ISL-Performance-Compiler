@@ -10,7 +10,7 @@ import {
   db, scoped, assertTenant, commandCenter, requireRole,
   reviewEvidence, startExecutionSprint, fulfillPromise,
   correctVerificationCall, publishPlaybookVersion, replayProcessingJob,
-  ingestEvent, notFound, modeStatus, reseed,
+  ingestEvent, notFound, modeStatus, reseed, statTracker, logDailyStat,
 } from "./store.mjs";
 
 const typeDefs = /* GraphQL */ `
@@ -139,6 +139,25 @@ const typeDefs = /* GraphQL */ `
 
   type DataMode { mode: String! label: String! description: String! storage: String! clients: Int! promises: Int! evidence: Int! jobs: Int! }
 
+  # ── Daily Stat Tracker ─────────────────────────────────────────────────────
+  type ProducerStat {
+    producerId: ID! producerName: String! role: String!
+    dials: Int! talkTimeMin: Int! quotes: Int! sold: Int! closeRate: Int!
+    referralAsks: Int! reviewAsks: Int!
+    weekPremium: Int! projectedMtd: Int! todayPremium: Int!
+    floorPct: Int! avgPct: Int! status: String!
+  }
+  type StatDay { date: String! premium: Int! sold: Int! }
+  type StatTeam {
+    weekPremium: Int! projectedMtd: Int! sold: Int! quotes: Int! closeRate: Int!
+    dials: Int! referralAsks: Int! reviewAsks: Int! sellingProducers: Int! aheadCount: Int!
+  }
+  type StatTracker {
+    producers: [ProducerStat!]! days: [StatDay!]! team: StatTeam!
+    benchmarkFloor: Int! benchmarkAvg: Int!
+  }
+  type DailyStat { id: ID! producerId: ID! producerName: String! date: String! dials: Int! quotes: Int! sold: Int! premium: Int! referralAsks: Int! reviewAsks: Int! }
+
   type Query {
     viewer: User
     agency(id: ID!): Agency
@@ -158,6 +177,7 @@ const typeDefs = /* GraphQL */ `
     sprintCreationCount: Int!
     evidenceSpans: [EvidenceSpan!]!
     dataMode: DataMode!
+    statTracker(agencyId: ID!): StatTracker!
   }
 
   input ReviewEvidenceInput { spanId: ID! decision: String! coachingNote: String }
@@ -166,6 +186,7 @@ const typeDefs = /* GraphQL */ `
   input CorrectVerificationInput { callId: ID! state: String! note: String! }
   input PublishPlaybookInput { playbookId: ID! version: String! changelog: String }
   input IngestEventInput { eventType: String! eventId: String! idempotencyKey: String! transcript: String clientName: String producerName: String forceFail: Boolean }
+  input LogDailyStatInput { producerId: ID! date: String! dials: Int quotes: Int sold: Int premium: Int referralAsks: Int reviewAsks: Int talkTimeMin: Int }
 
   type Mutation {
     reviewEvidence(input: ReviewEvidenceInput!): EvidenceSpan!
@@ -176,6 +197,7 @@ const typeDefs = /* GraphQL */ `
     replayProcessingJob(jobId: ID!): ProcessingJob!
     ingestCallJoynaEvent(input: IngestEventInput!): IngestResult!
     setDataMode(mode: String!): DataMode!
+    logDailyStat(input: LogDailyStatInput!): DailyStat!
   }
 `;
 
@@ -201,6 +223,7 @@ const resolvers = {
     sprintCreationCount: () => db.sprintCreationCount,
     evidenceSpans: (_p, _a, ctx) => scoped("evidence", ctx.viewer),
     dataMode: () => modeStatus(),
+    statTracker: (_p, { agencyId }, ctx) => { assertTenant(ctx.viewer, agencyId); return statTracker(ctx.viewer); },
   },
 
   Mutation: {
@@ -218,6 +241,7 @@ const resolvers = {
       requireRole(ctx.viewer, ["OWNER"]);
       return reseed(mode);
     },
+    logDailyStat: (_p, { input }, ctx) => logDailyStat(ctx.viewer, input),
   },
 
   // Field resolvers for nested relationships

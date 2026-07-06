@@ -224,6 +224,30 @@ export const db = {
     { id: "aud_0", agencyId: AGENCY_ID, at: "Today, 9:12 AM", actor: "Compiler AI", actorType: "AI", action: "EXECUTION_DEBT_DETECTED", target: "Sarah · direct_close_after_cost", detail: "Pattern found in 5 of 7 comparable quote calls (playbook v2.1)." },
   ],
 
+  // Daily Stat Tracker — the sales-floor production board (one of ISL's four tools).
+  // Grounded in real benchmarks: producers write $40k floor / ~$60k avg per month;
+  // SDRs create 15–20 opportunities/day. Seeded demo data.
+  dailyStats: [
+    // Sarah — activity strong, close climbing after the Direct Close Sprint
+    { id: "ds_s1", agencyId: AGENCY_ID, producerId: "prd_sarah", producerName: "Sarah", role: "PRODUCER", date: "Mon", dials: 68, talkTimeMin: 92, quotes: 4, sold: 1, premium: 2050, referralAsks: 1, reviewAsks: 0 },
+    { id: "ds_s2", agencyId: AGENCY_ID, producerId: "prd_sarah", producerName: "Sarah", role: "PRODUCER", date: "Tue", dials: 74, talkTimeMin: 101, quotes: 5, sold: 1, premium: 1980, referralAsks: 0, reviewAsks: 1 },
+    { id: "ds_s3", agencyId: AGENCY_ID, producerId: "prd_sarah", producerName: "Sarah", role: "PRODUCER", date: "Wed", dials: 61, talkTimeMin: 88, quotes: 3, sold: 1, premium: 2600, referralAsks: 1, reviewAsks: 0 },
+    { id: "ds_s4", agencyId: AGENCY_ID, producerId: "prd_sarah", producerName: "Sarah", role: "PRODUCER", date: "Thu", dials: 70, talkTimeMin: 95, quotes: 5, sold: 2, premium: 3100, referralAsks: 1, reviewAsks: 1 },
+    { id: "ds_s5", agencyId: AGENCY_ID, producerId: "prd_sarah", producerName: "Sarah", role: "PRODUCER", date: "Fri", dials: 66, talkTimeMin: 90, quotes: 4, sold: 2, premium: 2950, referralAsks: 2, reviewAsks: 1 },
+    // Marcus — solid closer, thinner activity, bundle upside untapped
+    { id: "ds_m1", agencyId: AGENCY_ID, producerId: "prd_marcus", producerName: "Marcus", role: "PRODUCER", date: "Mon", dials: 52, talkTimeMin: 78, quotes: 3, sold: 1, premium: 2900, referralAsks: 1, reviewAsks: 1 },
+    { id: "ds_m2", agencyId: AGENCY_ID, producerId: "prd_marcus", producerName: "Marcus", role: "PRODUCER", date: "Tue", dials: 48, talkTimeMin: 71, quotes: 3, sold: 1, premium: 3050, referralAsks: 1, reviewAsks: 0 },
+    { id: "ds_m3", agencyId: AGENCY_ID, producerId: "prd_marcus", producerName: "Marcus", role: "PRODUCER", date: "Wed", dials: 55, talkTimeMin: 83, quotes: 4, sold: 1, premium: 2750, referralAsks: 2, reviewAsks: 1 },
+    { id: "ds_m4", agencyId: AGENCY_ID, producerId: "prd_marcus", producerName: "Marcus", role: "PRODUCER", date: "Thu", dials: 44, talkTimeMin: 69, quotes: 2, sold: 1, premium: 3200, referralAsks: 1, reviewAsks: 1 },
+    { id: "ds_m5", agencyId: AGENCY_ID, producerId: "prd_marcus", producerName: "Marcus", role: "PRODUCER", date: "Fri", dials: 50, talkTimeMin: 74, quotes: 3, sold: 1, premium: 2850, referralAsks: 2, reviewAsks: 1 },
+    // Elena — onboarding specialist: no quotes, tracked on referral + review asks
+    { id: "ds_e1", agencyId: AGENCY_ID, producerId: "prd_elena", producerName: "Elena", role: "ONBOARDING", date: "Mon", dials: 22, talkTimeMin: 140, quotes: 0, sold: 0, premium: 0, referralAsks: 0, reviewAsks: 1 },
+    { id: "ds_e2", agencyId: AGENCY_ID, producerId: "prd_elena", producerName: "Elena", role: "ONBOARDING", date: "Tue", dials: 25, talkTimeMin: 155, quotes: 0, sold: 0, premium: 0, referralAsks: 1, reviewAsks: 1 },
+    { id: "ds_e3", agencyId: AGENCY_ID, producerId: "prd_elena", producerName: "Elena", role: "ONBOARDING", date: "Wed", dials: 20, talkTimeMin: 132, quotes: 0, sold: 0, premium: 0, referralAsks: 0, reviewAsks: 0 },
+    { id: "ds_e4", agencyId: AGENCY_ID, producerId: "prd_elena", producerName: "Elena", role: "ONBOARDING", date: "Thu", dials: 28, talkTimeMin: 168, quotes: 0, sold: 0, premium: 0, referralAsks: 1, reviewAsks: 2 },
+    { id: "ds_e5", agencyId: AGENCY_ID, producerId: "prd_elena", producerName: "Elena", role: "ONBOARDING", date: "Fri", dials: 24, talkTimeMin: 149, quotes: 0, sold: 0, premium: 0, referralAsks: 0, reviewAsks: 1 },
+  ],
+
   // Idempotency + dedup registries (would be unique indexes in PostgreSQL)
   _sprintByKey: new Map([["evt_cj_9d41:direct_close:prd_sarah", "spr_direct_close"]]),
   _processedKeys: new Set(["evt_cj_9d41:direct_close:prd_sarah"]), // dedup boundary
@@ -531,6 +555,7 @@ export async function replayProcessingJob(viewer, jobId) {
 const DEMO_SNAPSHOT = structuredClone({
   clients: db.clients, promises: db.promises, evidence: db.evidence, debts: db.debts,
   sprints: db.sprints, windows: db.windows, outcomes: db.outcomes, jobs: db.jobs, audit: db.audit,
+  dailyStats: db.dailyStats,
 });
 
 export function reseed(mode) {
@@ -551,7 +576,7 @@ export function reseed(mode) {
       db._processedEvents = new Set(saved.processedEvents);
       db.sprintCreationCount = saved.sprintCreationCount;
     } else {
-      Object.assign(db, { clients: [], promises: [], evidence: [], debts: [], sprints: [], windows: [], outcomes: [], jobs: [] });
+      Object.assign(db, { clients: [], promises: [], evidence: [], debts: [], sprints: [], windows: [], outcomes: [], jobs: [], dailyStats: [] });
       db.audit = [{ id: `aud_${auditSeq++}`, agencyId: AGENCY_ID, at: clock(), actor: "System", actorType: "SYSTEM", action: "LIVE_MODE_READY", target: "ingestion", detail: "Live mode active — capsules, promises, and execution debt will build from ingested CallJoyna transcripts." }];
       db._sprintByKey = new Map();
       db._processedKeys = new Set();
@@ -579,6 +604,79 @@ export function modeStatus() {
 if (DATA_MODE === "live") reseed("live");
 
 // ── Read aggregates ──────────────────────────────────────────────────────────
+
+// ── Daily Stat Tracker ───────────────────────────────────────────────────────
+
+const FLOOR = 40000; // ISL: no producer following the framework writes under $40k/mo
+const AVG = 60000; // team average
+const WEEKS_PER_MONTH = 4;
+
+function rollProducer(rows) {
+  const sum = (k) => rows.reduce((s, r) => s + (r[k] || 0), 0);
+  const weekPremium = sum("premium");
+  const quotes = sum("quotes");
+  const sold = sum("sold");
+  const projectedMtd = Math.round(weekPremium * WEEKS_PER_MONTH);
+  const today = rows[rows.length - 1] || {};
+  // Onboarding/service roles aren't graded on premium — they're tracked on activity.
+  const status = rows[0].role !== "PRODUCER" ? "SUPPORT"
+    : projectedMtd >= AVG ? "AHEAD" : projectedMtd >= FLOOR ? "ON_TRACK" : "BEHIND";
+  return {
+    producerId: rows[0].producerId, producerName: rows[0].producerName, role: rows[0].role,
+    dials: sum("dials"), talkTimeMin: sum("talkTimeMin"), quotes, sold,
+    closeRate: quotes ? Math.round((sold / quotes) * 100) : 0,
+    referralAsks: sum("referralAsks"), reviewAsks: sum("reviewAsks"),
+    weekPremium, projectedMtd, todayPremium: today.premium || 0,
+    floorPct: Math.min(100, Math.round((projectedMtd / FLOOR) * 100)),
+    avgPct: Math.min(100, Math.round((projectedMtd / AVG) * 100)),
+    status,
+  };
+}
+
+export function statTracker(viewer) {
+  const rows = scoped("dailyStats", viewer);
+  const byProducer = new Map();
+  for (const r of rows) {
+    if (!byProducer.has(r.producerId)) byProducer.set(r.producerId, []);
+    byProducer.get(r.producerId).push(r);
+  }
+  const producers = [...byProducer.values()].map(rollProducer);
+  const days = [...new Set(rows.map((r) => r.date))].map((date) => ({
+    date,
+    premium: rows.filter((r) => r.date === date).reduce((s, r) => s + r.premium, 0),
+    sold: rows.filter((r) => r.date === date).reduce((s, r) => s + r.sold, 0),
+  }));
+  const team = {
+    weekPremium: producers.reduce((s, p) => s + p.weekPremium, 0),
+    projectedMtd: producers.reduce((s, p) => s + p.projectedMtd, 0),
+    sold: producers.reduce((s, p) => s + p.sold, 0),
+    quotes: producers.reduce((s, p) => s + p.quotes, 0),
+    dials: producers.reduce((s, p) => s + p.dials, 0),
+    referralAsks: producers.reduce((s, p) => s + p.referralAsks, 0),
+    reviewAsks: producers.reduce((s, p) => s + p.reviewAsks, 0),
+    sellingProducers: producers.filter((p) => p.weekPremium > 0).length,
+    aheadCount: producers.filter((p) => p.status === "AHEAD").length,
+  };
+  team.closeRate = team.quotes ? Math.round((team.sold / team.quotes) * 100) : 0;
+  return { producers, days, team, benchmarkFloor: FLOOR, benchmarkAvg: AVG };
+}
+
+export function logDailyStat(viewer, input) {
+  requireRole(viewer, ["OWNER", "TEAM_LEAD", "PRODUCER", "ONBOARDING", "SERVICE"]);
+  const producer = db.producers.find((p) => p.id === input.producerId && p.agencyId === viewer.agencyId);
+  if (!producer) throw notFound(`Producer ${input.producerId} not found`);
+  const existing = db.dailyStats.find((s) => s.producerId === input.producerId && s.date === input.date);
+  const row = {
+    id: existing?.id ?? `ds_${recSeq++}`, agencyId: viewer.agencyId,
+    producerId: producer.id, producerName: producer.name, role: "PRODUCER", date: input.date,
+    dials: input.dials ?? 0, talkTimeMin: input.talkTimeMin ?? 0, quotes: input.quotes ?? 0,
+    sold: input.sold ?? 0, premium: input.premium ?? 0, referralAsks: input.referralAsks ?? 0, reviewAsks: input.reviewAsks ?? 0,
+  };
+  if (existing) Object.assign(existing, row);
+  else db.dailyStats.push(row);
+  audit(viewer.agencyId, { actor: viewer.name, actorType: "HUMAN", action: "STAT_LOGGED", target: `${producer.name} · ${input.date}`, detail: `Daily stats logged: ${row.quotes} quotes, ${row.sold} sold, $${row.premium} premium.` });
+  return row;
+}
 
 export function commandCenter(viewer) {
   const debts = scoped("debts", viewer).filter((d) => d.status === "DETECTED");

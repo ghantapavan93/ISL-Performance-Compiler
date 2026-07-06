@@ -155,5 +155,18 @@ await webhook({ eventId: `evt_iso_${Math.random().toString(36).slice(2, 7)}`, id
 const isoAfter = (await gql(`{ dataMode{ clients } }`)).data.dataMode.clients;
 check("Demo isolation: transcript ingest does not create seed records", isoBefore === isoAfter, `clients stayed ${isoAfter}`);
 
+// 24 · Daily Stat Tracker — aggregates producer production vs benchmark
+const stats = await gql(`{ statTracker(agencyId:"agy_cherchenko_demo"){ team{ projectedMtd closeRate sellingProducers } producers{ producerName status projectedMtd } benchmarkFloor benchmarkAvg } }`);
+const t = stats.data?.statTracker;
+check("Daily Stat Tracker: aggregates production vs the $40k/$60k benchmark",
+  t?.team?.projectedMtd > 0 && t?.producers?.length >= 3 && t?.benchmarkFloor === 40000,
+  `team projected ${t?.team?.projectedMtd}, ${t?.producers?.length} producers`);
+
+// 25 · Log a stat — writes to the board and moves the number
+const beforeMtd = (await gql(`{ statTracker(agencyId:"agy_cherchenko_demo"){ producers{ producerId weekPremium } } }`)).data.statTracker.producers.find((p) => p.producerId === "prd_sarah").weekPremium;
+await gql(`mutation{ logDailyStat(input:{producerId:"prd_sarah",date:"Sat",dials:40,quotes:3,sold:2,premium:5000}){ id premium } }`, {}, "usr_natalie");
+const afterMtd = (await gql(`{ statTracker(agencyId:"agy_cherchenko_demo"){ producers{ producerId weekPremium } } }`)).data.statTracker.producers.find((p) => p.producerId === "prd_sarah").weekPremium;
+check("Daily Stat Tracker: logging a stat moves the producer's premium", afterMtd === beforeMtd + 5000, `${beforeMtd} → ${afterMtd}`);
+
 console.log(`\n─── ${pass} passed · ${fail} failed ───\n`);
 process.exit(fail ? 1 : 0);

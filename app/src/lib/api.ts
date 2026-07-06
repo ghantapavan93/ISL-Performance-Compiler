@@ -203,6 +203,26 @@ export async function fetchClient(id: string, signal?: AbortSignal): Promise<Liv
   return r.data?.client ?? null;
 }
 
+// ── Daily Stat Tracker ───────────────────────────────────────────────────────
+export interface LiveStatTracker {
+  producers: { producerId: string; producerName: string; role: string; dials: number; talkTimeMin: number; quotes: number; sold: number; closeRate: number; referralAsks: number; reviewAsks: number; weekPremium: number; projectedMtd: number; todayPremium: number; floorPct: number; avgPct: number; status: string }[];
+  days: { date: string; premium: number; sold: number }[];
+  team: { weekPremium: number; projectedMtd: number; sold: number; quotes: number; closeRate: number; dials: number; referralAsks: number; reviewAsks: number; sellingProducers: number; aheadCount: number };
+  benchmarkFloor: number; benchmarkAvg: number;
+}
+export async function fetchStatTracker(agencyId = "agy_cherchenko_demo", signal?: AbortSignal): Promise<LiveStatTracker | null> {
+  const r = await safe(gql<{ statTracker: LiveStatTracker }>(
+    `query($id:ID!){ statTracker(agencyId:$id){
+      producers{ producerId producerName role dials talkTimeMin quotes sold closeRate referralAsks reviewAsks weekPremium projectedMtd todayPremium floorPct avgPct status }
+      days{ date premium sold } team{ weekPremium projectedMtd sold quotes closeRate dials referralAsks reviewAsks sellingProducers aheadCount } benchmarkFloor benchmarkAvg } }`,
+    { id: agencyId }, "usr_natalie", signal));
+  return r.data?.statTracker ?? null;
+}
+export async function logDailyStatLive(input: { producerId: string; date: string; dials?: number; quotes?: number; sold?: number; premium?: number; referralAsks?: number; reviewAsks?: number }): Promise<boolean> {
+  const r = await safe(gql(`mutation($i:LogDailyStatInput!){ logDailyStat(input:$i){ id premium } }`, { i: input }));
+  return !r.errors;
+}
+
 // Ready-made operations mirroring the backend schema — handy for wiring any
 // screen to live data without hand-writing queries at the call site.
 export const OPS = {

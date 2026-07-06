@@ -4,7 +4,7 @@ import { AnimatePresence, motion } from "framer-motion";
 import {
   LayoutGrid, UserRound, Handshake, Radar, FileSearch, Rocket,
   ShieldCheck, TrendingUp, Layers, Building2, Activity, ScrollText, ChevronDown, Play,
-  Sunrise, Heart, Waypoints,
+  Sunrise, Heart, Waypoints, BarChart3,
 } from "lucide-react";
 import { useStore } from "../state/store";
 import { useStory } from "../state/story";
@@ -17,6 +17,7 @@ import AuditDrawer from "./AuditDrawer";
 function routeBackdrop(pathname: string): string {
   if (pathname.startsWith("/command-center")) return "/img/bg/loop.png";
   if (pathname.startsWith("/huddle")) return "/img/bg/call-signal.png";
+  if (pathname.startsWith("/stats")) return "/img/bg/outcome.png";
   if (pathname.startsWith("/me")) return "/img/bg/outcome.png";
   if (pathname.startsWith("/clients")) return "/img/bg/call-signal.png";
   if (pathname.startsWith("/promises")) return "/img/bg/promise.png";
@@ -36,6 +37,7 @@ const NAV = [
   { section: "Today", items: [
     { to: "/command-center", label: "Command Center", icon: LayoutGrid },
     { to: "/huddle", label: "Huddle Brief", icon: Sunrise },
+    { to: "/stats", label: "Daily Stat Tracker", icon: BarChart3 },
     { to: "/me", label: "My Coaching", icon: Heart },
   ]},
   { section: "Operate", items: [
