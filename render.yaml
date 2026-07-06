@@ -1,0 +1,24 @@
+# Render blueprint for the ISL Performance Compiler API.
+# In Render: New → Blueprint → point at this repo. Set the two `sync: false`
+# secrets in the dashboard: DATABASE_URL (your Neon connection string) and
+# CORS_ORIGIN (your Vercel URL). Render injects PORT automatically.
+services:
+  - type: web
+    name: isl-compiler-api
+    runtime: node
+    rootDir: server
+    plan: free
+    region: oregon
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: DB
+        value: postgres
+      - key: DATABASE_URL
+        sync: false          # ← paste your Neon connection string here (dashboard)
+      - key: CORS_ORIGIN
+        sync: false          # ← paste your Vercel URL, e.g. https://isl-compiler.vercel.app
+      - key: NODE_VERSION
+        value: "20"
