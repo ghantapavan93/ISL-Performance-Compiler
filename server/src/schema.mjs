@@ -124,8 +124,11 @@ const typeDefs = /* GraphQL */ `
   type ExtractedRisk { label: String! sourceQuote: String! confidence: Float! }
   type ExtractedLifeEvent { type: String! opportunity: String! sourceQuote: String! confidence: Float! }
   type ExtractedPreference { channel: String! note: String! confidence: Float! }
+  type ScorecardStep { key: String! name: String! weight: Int! state: String! score: Int! evidence: String }
+  type Scorecard { grade: Int! steps: [ScorecardStep!]! }
   type Extraction {
     method: String! summary: String! signalCount: Int!
+    callGrade: Int! scorecard: Scorecard!
     promises: [ExtractedPromise!]!
     findings: [ExtractedFinding!]!
     retentionRisks: [ExtractedRisk!]!

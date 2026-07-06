@@ -437,6 +437,7 @@ function applyEventSideEffects(job) {
   const ex = analyzeTranscript(transcript);
   job.extraction = ex;
   const who = clientName || "Unknown caller";
+  audit(job.agencyId, { actor: "Compiler AI", actorType: "AI", action: "CALL_GRADED", target: `${who} · ${ex.callGrade}/100`, detail: `Graded against the 6-Step One Call Close: ${ex.scorecard.steps.filter((s) => s.state === "PRESENT").length}/6 steps present.` });
 
   // Demo isolation: in demo mode the extractor still runs and returns results,
   // but nothing is persisted — so the seeded story is never polluted by tests

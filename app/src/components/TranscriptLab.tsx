@@ -42,8 +42,10 @@ const bar = (v: number) => {
   );
 };
 
+type ScoreStep = { key: string; name: string; weight: number; state: string; score: number; evidence: string | null };
 type Extraction = {
   method: string; summary: string; signalCount: number;
+  callGrade: number; scorecard: { grade: number; steps: ScoreStep[] };
   promises: { text: string; dueAt: string; confidence: number; sourceQuote: string }[];
   findings: { direction: string; missingElement?: string; confidence: number; sourceQuote: string }[];
   retentionRisks: { label: string; confidence: number; sourceQuote: string }[];
@@ -53,7 +55,7 @@ type Extraction = {
 
 const INGEST = `mutation($tx:String!,$id:String!,$key:String!){
   ingestCallJoynaEvent(input:{eventType:"calljoyna.call.analyzed",eventId:$id,idempotencyKey:$key,clientName:"Lab Caller",producerName:"Sarah",transcript:$tx}){
-    status extraction{ method summary signalCount
+    status extraction{ method summary signalCount callGrade scorecard{ grade steps{ key name weight state score evidence } }
       promises{ text dueAt confidence sourceQuote }
       findings{ direction missingElement confidence sourceQuote }
       retentionRisks{ label confidence sourceQuote }
@@ -74,7 +76,7 @@ export default function TranscriptLab() {
     const id = `evt_lab_${Math.random().toString(36).slice(2, 9)}`;
     const r = await gql<{ ingestCallJoynaEvent: { extraction: Extraction } }>(INGEST, { tx: text, id, key: `${id}:lab` });
     if (r.errors) setErr(r.errors[0].message);
-    else setEx(r.data?.ingestCallJoynaEvent.extraction ?? null);
+    else setEx(r.data?.ingestCallJoynaEvent?.extraction ?? null);
     setBusy(false);
   };
 
@@ -116,7 +118,7 @@ export default function TranscriptLab() {
 
         {/* Output */}
         <div className="min-h-[280px] p-5">
-          <AnimatePresence mode="wait">
+          <AnimatePresence initial={false}>
             {!ex ? (
               <motion.div key="empty" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="grid h-full place-items-center text-center">
                 <div>
@@ -133,6 +135,9 @@ export default function TranscriptLab() {
                 <div className="text-[10px] text-mist/70">
                   Scored by <span className="font-mono text-mist">{ex.method}</span> — transparent linguistic rules, swappable for an LLM behind the same interface. Scores are heuristic, not model calibration.
                 </div>
+
+                {/* The 6-Step One Call Close scorecard — grades the whole call */}
+                {ex.scorecard && <Scorecard grade={ex.callGrade} steps={ex.scorecard.steps} />}
 
                 {ex.promises.map((p, i) => (
                   <Row key={`p${i}`} icon={Handshake} tone="gold" title={`Promise · due ${p.dueAt}`} quote={p.sourceQuote} conf={p.confidence}>{p.text}</Row>
@@ -158,6 +163,35 @@ export default function TranscriptLab() {
         </div>
       </div>
     </Card>
+  );
+}
+
+// The 6-Step One Call Close scorecard — every step graded, like CallJoyna.
+function Scorecard({ grade, steps }: { grade: number; steps: ScoreStep[] }) {
+  const gradeTone = grade >= 75 ? "text-mint" : grade >= 50 ? "text-gold-soft" : "text-rose";
+  const stateTone: Record<string, string> = { PRESENT: "bg-mint", PARTIAL: "bg-amber", MISSING: "bg-white/15" };
+  const stateChip: Record<string, "mint" | "amber" | "slate"> = { PRESENT: "mint", PARTIAL: "amber", MISSING: "slate" };
+  return (
+    <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} className="rounded-xl border border-blue/20 bg-blue/[0.03] p-3.5">
+      <div className="flex items-center justify-between">
+        <span className="text-[11px] font-semibold uppercase tracking-wide text-fog">6-Step One Call Close · call grade</span>
+        <span className={`font-mono text-2xl font-semibold ${gradeTone}`}>{grade}<span className="text-[13px] text-mist">/100</span></span>
+      </div>
+      <div className="mt-3 space-y-1.5">
+        {steps.map((s) => (
+          <div key={s.key} className="flex items-center gap-2.5">
+            <span className="w-36 shrink-0 text-[11px] text-fog">{s.name}</span>
+            <div className="h-2 flex-1 overflow-hidden rounded-full bg-white/8">
+              <motion.div className={`h-full rounded-full ${stateTone[s.state]}`} initial={{ width: 0 }} animate={{ width: `${(s.score / s.weight) * 100}%` }} transition={{ duration: 0.7, ease: [0.16, 1, 0.3, 1] }} />
+            </div>
+            <span className="w-16 shrink-0 text-right"><Chip tone={stateChip[s.state]}>{s.state.toLowerCase()}</Chip></span>
+          </div>
+        ))}
+      </div>
+      <p className="mt-2.5 text-[10px] leading-relaxed text-mist/70">
+        Every call graded against the full framework — the missing steps are exactly where the coaching sprint goes.
+      </p>
+    </motion.div>
   );
 }
 

@@ -171,6 +171,51 @@ function extractPreference(fullText) {
   };
 }
 
+// ── The 6-Step One Call Close scorecard ─────────────────────────────────────
+// Grades a call against ISL's full framework so nothing in the call is missed —
+// each of the six steps scored PRESENT / PARTIAL / MISSING with its evidence,
+// producing an overall call grade (0–100), the way CallJoyna grades a call.
+
+const STEP_DEFS = [
+  { key: "hook", name: "The Hook", weight: 10,
+    present: [/\b(thanks for (calling|reaching out)|my name is|this is \w+ (from|with)|reason for (your call|calling)|how can i help|help you (get|with|find)|ask you a (few|couple) (quick )?questions)\b/i],
+    partial: [/\b(hi|hello|good (morning|afternoon|evening)|thank you for)\b/i] },
+  { key: "value", name: "Building Value vs Price", weight: 20,
+    present: [/\b(coverage|protect(s|ion|ed)?|peace of mind|what (you get|that includes|that covers)|difference between|not just (the )?price|the value|make sure you'?re covered|in the event (of|that)|if something happens)\b/i],
+    partial: [/\b(deductible|limits?|your policy|included)\b/i] },
+  { key: "multiline", name: "Multi-Lining", weight: 15,
+    present: [/\b(bundle|home and auto|auto and (home|renters)|multi-?lin(e|ing)|add (your |on )?(home|renters|umbrella|auto|life)|do you (own|rent)|package (it|them|these)|combine (your|these)|both ways)\b/i],
+    partial: [/\b(umbrella|renters|homeowners|life policy)\b/i] },
+  { key: "cost", name: "Cost Presentation", weight: 15,
+    present: [/\b(comes (out )?to|per month|monthly|premium (is|comes|lands)|that'?s (going to be|about|where)|total (of|comes)|\$\s?\d)\b/i],
+    partial: [/\b(price|the cost|your rate|how much)\b/i] },
+  { key: "ask", name: "Asking for the Sale", weight: 25,
+    present: [/\b(would you like to (move forward|get started|proceed)|are you comfortable (getting|moving)|ready to (get started|move forward)|let'?s (lock this in|get (this |you )?started)|can i (take (the )?payment|get the first payment|set you up)|get this (started|going) today|want to (get|move) (started|forward))\b/i],
+    partial: [/\b(what do you think|let me know if|if you have any questions|take a look)\b/i] },
+  { key: "wrap", name: "Wrap-Up + Onboarding", weight: 15,
+    present: [/\b(onboarding|schedule (a|your|the|an) (call|appointment|time)|effective date|welcome (aboard|to the)|i'?ll set you up|next step is|who do you know|refer(ral| someone)|(google )?review)\b/i],
+    partial: [/\b(i'?ll (send|email|follow up)|talk (soon|to you)|reach out)\b/i] },
+];
+
+function scoreOneCallClose(text) {
+  const sents = sentences(text);
+  const steps = STEP_DEFS.map((d) => {
+    const present = d.present.some((re) => re.test(text));
+    const partial = !present && d.partial.some((re) => re.test(text));
+    const state = present ? "PRESENT" : partial ? "PARTIAL" : "MISSING";
+    const score = present ? d.weight : partial ? Math.round(d.weight * 0.5) : 0;
+    let evidence = null;
+    const pool = present ? d.present : partial ? d.partial : [];
+    for (const re of pool) {
+      const m = sents.find((s) => re.test(s));
+      if (m) { evidence = `“${m}”`; break; }
+    }
+    return { key: d.key, name: d.name, weight: d.weight, state, score, evidence };
+  });
+  const grade = steps.reduce((s, x) => s + x.score, 0);
+  return { grade, steps };
+}
+
 // ── Summary ──────────────────────────────────────────────────────────────────
 
 function buildSummary({ promises, directClose, retention, lifeEvents, preference }) {
@@ -193,6 +238,7 @@ export function analyzeTranscript(text) {
   const lifeEvents = extractLifeEvents(sents);
   const preference = extractPreference(text);
   const findings = directClose ? [directClose] : [];
+  const scorecard = scoreOneCallClose(text);
   return {
     method: "heuristic-rules", // honest: transparent linguistic rules, not a model. Swap for an LLM behind this same shape.
     promises,
@@ -200,6 +246,8 @@ export function analyzeTranscript(text) {
     retentionRisks: retention,
     lifeEvents,
     preference,
+    scorecard,
+    callGrade: scorecard.grade,
     summary: buildSummary({ promises, directClose, retention, lifeEvents, preference }),
     signalCount: promises.length + findings.length + retention.length + lifeEvents.length + (preference ? 1 : 0),
   };

@@ -74,3 +74,32 @@ test("empty / null transcript does not throw and yields zero signals", () => {
 test("method is labelled honestly as heuristic (not a model)", () => {
   assert.equal(analyzeTranscript("hello").method, "heuristic-rules");
 });
+
+// ── 6-Step scorecard ─────────────────────────────────────────────────────────
+
+test("a full One Call Close scores high with all six steps present", () => {
+  const strong = "Thanks for calling, my name is Sarah. Let me ask you a few quick questions. " +
+    "I want to make sure you're protected — here's what your coverage includes. " +
+    "Do you own or rent? Let me show you the home and auto bundle both ways. " +
+    "So that comes out to 240 a month. Would you like to move forward and get started today? " +
+    "Great — I'll set you up, let's schedule your onboarding appointment, and who do you know that could use the same help?";
+  const r = analyzeTranscript(strong);
+  assert.ok(r.callGrade >= 80, `expected a high grade, got ${r.callGrade}`);
+  assert.equal(r.scorecard.steps.filter((s) => s.state === "PRESENT").length, 6);
+});
+
+test("a vague follow-up scores the ask step lower than a real ask", () => {
+  const weakAsk = analyzeTranscript("So that comes out to 240 a month. I'll send that over, take a look and let me know.")
+    .scorecard.steps.find((s) => s.key === "ask");
+  const realAsk = analyzeTranscript("So that comes out to 240 a month. Would you like to move forward and get started today?")
+    .scorecard.steps.find((s) => s.key === "ask");
+  assert.notEqual(weakAsk.state, "PRESENT", "a vague follow-up is not a real ask");
+  assert.equal(realAsk.state, "PRESENT");
+  assert.ok(weakAsk.score < realAsk.score, `weak ask ${weakAsk.score} should be < real ask ${realAsk.score}`);
+});
+
+test("scorecard weights sum to 100 and grade never exceeds it", () => {
+  const total = analyzeTranscript("").scorecard.steps.reduce((s, x) => s + x.weight, 0);
+  assert.equal(total, 100);
+  assert.ok(analyzeTranscript("hello").callGrade <= 100);
+});
