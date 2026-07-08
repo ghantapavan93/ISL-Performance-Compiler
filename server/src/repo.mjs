@@ -33,6 +33,7 @@ const TABLES = [
   { key: "playbooks", table: "playbook", cols: [["current_version", (r) => r.currentVersion]] },
   { key: "jobs", table: "processing_job", cols: [["status", (r) => r.status], ["event_id", (r) => r.eventId], ["idempotency_key", (r) => r.idempotencyKey]] },
   { key: "dailyStats", table: "daily_stat", cols: [["producer_id", (r) => r.producerId], ["stat_date", (r) => r.date]] },
+  { key: "sopVideos", table: "sop_video", cols: [["watched", (r) => r.watched]] },
 ];
 
 export async function ensureSchema() {

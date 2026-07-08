@@ -11,6 +11,7 @@ import {
   reviewEvidence, startExecutionSprint, fulfillPromise,
   correctVerificationCall, publishPlaybookVersion, replayProcessingJob,
   ingestEvent, notFound, modeStatus, reseed, statTracker, logDailyStat,
+  newHireRamp, markSopWatched,
 } from "./store.mjs";
 
 const typeDefs = /* GraphQL */ `
@@ -158,6 +159,13 @@ const typeDefs = /* GraphQL */ `
   }
   type DailyStat { id: ID! producerId: ID! producerName: String! date: String! dials: Int! quotes: Int! sold: Int! premium: Int! referralAsks: Int! reviewAsks: Int! }
 
+  # ── New-Hire Ramp + SOP Video Vault ────────────────────────────────────────
+  type NewHire { id: ID! name: String! role: String! startLabel: String! dayOfMonth: Int! monthDays: Int! month1Goal: Int! month2Goal: Int! mtdPremium: Int! predictedToDate: Int! projectedMonth1: Int! aheadBy: Int! status: String! coach: String! }
+  type RampDay { day: Int! predicted: Int! actual: Int }
+  type Milestone { id: ID! day: Int! label: String! done: Boolean! }
+  type SopVideo { id: ID! title: String! category: String! duration: String! requiredByDay: Int! watched: Boolean! }
+  type NewHireRamp { hire: NewHire! days: [RampDay!]! milestones: [Milestone!]! sopVideos: [SopVideo!]! sopWatched: Int! sopTotal: Int! }
+
   type Query {
     viewer: User
     agency(id: ID!): Agency
@@ -178,6 +186,7 @@ const typeDefs = /* GraphQL */ `
     evidenceSpans: [EvidenceSpan!]!
     dataMode: DataMode!
     statTracker(agencyId: ID!): StatTracker!
+    newHireRamp(agencyId: ID!): NewHireRamp!
   }
 
   input ReviewEvidenceInput { spanId: ID! decision: String! coachingNote: String }
@@ -198,6 +207,7 @@ const typeDefs = /* GraphQL */ `
     ingestCallJoynaEvent(input: IngestEventInput!): IngestResult!
     setDataMode(mode: String!): DataMode!
     logDailyStat(input: LogDailyStatInput!): DailyStat!
+    markSopWatched(id: ID!, watched: Boolean!): SopVideo!
   }
 `;
 
@@ -224,6 +234,7 @@ const resolvers = {
     evidenceSpans: (_p, _a, ctx) => scoped("evidence", ctx.viewer),
     dataMode: () => modeStatus(),
     statTracker: (_p, { agencyId }, ctx) => { assertTenant(ctx.viewer, agencyId); return statTracker(ctx.viewer); },
+    newHireRamp: (_p, { agencyId }, ctx) => { assertTenant(ctx.viewer, agencyId); return newHireRamp(ctx.viewer); },
   },
 
   Mutation: {
@@ -242,6 +253,7 @@ const resolvers = {
       return reseed(mode);
     },
     logDailyStat: (_p, { input }, ctx) => logDailyStat(ctx.viewer, input),
+    markSopWatched: (_p, { id, watched }, ctx) => markSopWatched(ctx.viewer, id, watched),
   },
 
   // Field resolvers for nested relationships

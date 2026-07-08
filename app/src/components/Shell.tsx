@@ -18,6 +18,7 @@ function routeBackdrop(pathname: string): string {
   if (pathname.startsWith("/command-center")) return "/img/bg/loop.png";
   if (pathname.startsWith("/huddle")) return "/img/bg/call-signal.png";
   if (pathname.startsWith("/stats")) return "/img/bg/outcome.png";
+  if (pathname.startsWith("/ramp")) return "/img/bg/loop.png";
   if (pathname.startsWith("/me")) return "/img/bg/outcome.png";
   if (pathname.startsWith("/clients")) return "/img/bg/call-signal.png";
   if (pathname.startsWith("/promises")) return "/img/bg/promise.png";
@@ -50,6 +51,7 @@ const NAV = [
     { to: "/sprints/spr_direct_close", label: "Sprint Builder", icon: Rocket },
     { to: "/verification/vw_sarah_close", label: "Verification Window", icon: ShieldCheck },
     { to: "/outcomes/out_sarah", label: "Outcome Review", icon: TrendingUp },
+    { to: "/ramp", label: "New-Hire Ramp", icon: Rocket },
   ]},
   { section: "Scale", items: [
     { to: "/playbooks", label: "Playbook Compiler", icon: Layers },

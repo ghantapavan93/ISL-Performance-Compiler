@@ -168,5 +168,17 @@ await gql(`mutation{ logDailyStat(input:{producerId:"prd_sarah",date:"Sat",dials
 const afterMtd = (await gql(`{ statTracker(agencyId:"agy_cherchenko_demo"){ producers{ producerId weekPremium } } }`)).data.statTracker.producers.find((p) => p.producerId === "prd_sarah").weekPremium;
 check("Daily Stat Tracker: logging a stat moves the producer's premium", afterMtd === beforeMtd + 5000, `${beforeMtd} → ${afterMtd}`);
 
+// 26 · New-Hire Ramp — projects month-one premium vs goal, with SOP progress
+const ramp = (await gql(`{ newHireRamp(agencyId:"agy_cherchenko_demo"){ hire{ name projectedMonth1 month1Goal status } sopWatched sopTotal days{ actual } milestones{ done } } }`)).data.newHireRamp;
+check("New-Hire Ramp: projects month-one premium + SOP progress",
+  ramp?.hire?.projectedMonth1 > 0 && ramp?.hire?.month1Goal === 40000 && ramp?.sopTotal === 8,
+  `${ramp?.hire?.name}: proj ${ramp?.hire?.projectedMonth1}, ${ramp?.sopWatched}/${ramp?.sopTotal} SOPs`);
+
+// 27 · SOP Video Vault — marking a video watched updates progress
+const sopBefore = (await gql(`{ newHireRamp(agencyId:"agy_cherchenko_demo"){ sopWatched } }`)).data.newHireRamp.sopWatched;
+await gql(`mutation{ markSopWatched(id:"sop_5",watched:true){ id watched } }`, {}, "usr_natalie");
+const sopAfter = (await gql(`{ newHireRamp(agencyId:"agy_cherchenko_demo"){ sopWatched } }`)).data.newHireRamp.sopWatched;
+check("SOP Video Vault: marking watched updates progress", sopAfter === sopBefore + 1, `${sopBefore} → ${sopAfter} watched`);
+
 console.log(`\n─── ${pass} passed · ${fail} failed ───\n`);
 process.exit(fail ? 1 : 0);

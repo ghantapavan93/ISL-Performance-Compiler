@@ -20,6 +20,7 @@ create table if not exists outcome_snapshot (id text primary key, agency_id text
 create table if not exists playbook        (id text primary key, agency_id text not null, current_version text, data jsonb not null);
 create table if not exists processing_job  (id text primary key, agency_id text not null, status text, event_id text, idempotency_key text, data jsonb not null);
 create table if not exists daily_stat      (id text primary key, agency_id text not null, producer_id text, stat_date text, data jsonb not null);
+create table if not exists sop_video       (id text primary key, agency_id text not null, watched boolean, data jsonb not null);
 
 -- Small key/value for counters (e.g. the sprint-creation count that proves idempotency).
 create table if not exists meta (key text primary key, value jsonb not null);

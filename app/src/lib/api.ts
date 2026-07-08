@@ -223,6 +223,28 @@ export async function logDailyStatLive(input: { producerId: string; date: string
   return !r.errors;
 }
 
+// ── New-Hire Ramp + SOP Vault ────────────────────────────────────────────────
+export interface LiveNewHireRamp {
+  hire: { id: string; name: string; role: string; startLabel: string; dayOfMonth: number; monthDays: number; month1Goal: number; month2Goal: number; mtdPremium: number; predictedToDate: number; projectedMonth1: number; aheadBy: number; status: string; coach: string };
+  days: { day: number; predicted: number; actual: number | null }[];
+  milestones: { id: string; day: number; label: string; done: boolean }[];
+  sopVideos: { id: string; title: string; category: string; duration: string; requiredByDay: number; watched: boolean }[];
+  sopWatched: number; sopTotal: number;
+}
+export async function fetchNewHireRamp(agencyId = "agy_cherchenko_demo", signal?: AbortSignal): Promise<LiveNewHireRamp | null> {
+  const r = await safe(gql<{ newHireRamp: LiveNewHireRamp }>(
+    `query($id:ID!){ newHireRamp(agencyId:$id){
+      hire{ id name role startLabel dayOfMonth monthDays month1Goal month2Goal mtdPremium predictedToDate projectedMonth1 aheadBy status coach }
+      days{ day predicted actual } milestones{ id day label done }
+      sopVideos{ id title category duration requiredByDay watched } sopWatched sopTotal } }`,
+    { id: agencyId }, "usr_natalie", signal));
+  return r.data?.newHireRamp ?? null;
+}
+export async function markSopWatchedLive(id: string, watched: boolean): Promise<boolean> {
+  const r = await safe(gql(`mutation($id:ID!,$w:Boolean!){ markSopWatched(id:$id,watched:$w){ id watched } }`, { id, w: watched }));
+  return !r.errors;
+}
+
 // Ready-made operations mirroring the backend schema — handy for wiring any
 // screen to live data without hand-writing queries at the call site.
 export const OPS = {

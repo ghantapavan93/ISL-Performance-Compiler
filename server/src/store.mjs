@@ -248,6 +248,19 @@ export const db = {
     { id: "ds_e5", agencyId: AGENCY_ID, producerId: "prd_elena", producerName: "Elena", role: "ONBOARDING", date: "Fri", dials: 24, talkTimeMin: 149, quotes: 0, sold: 0, premium: 0, referralAsks: 0, reviewAsks: 1 },
   ],
 
+  // SOP Video Vault — the onboarding curriculum (the 4th ISL tool). Titles use
+  // real ISL asset names. `watched` is the mutable per-video state.
+  sopVideos: [
+    { id: "sop_1", agencyId: AGENCY_ID, title: "The 6-Step Script To A One Call Close", category: "Sales", duration: "34 min", requiredByDay: 2, watched: true },
+    { id: "sop_2", agencyId: AGENCY_ID, title: "Building Value vs Selling on Price", category: "Sales", duration: "18 min", requiredByDay: 3, watched: true },
+    { id: "sop_3", agencyId: AGENCY_ID, title: "Multi-Lining — Auto, Home, Renters, Umbrella", category: "Sales", duration: "21 min", requiredByDay: 4, watched: true },
+    { id: "sop_4", agencyId: AGENCY_ID, title: "Asking For The Sale", category: "Sales", duration: "16 min", requiredByDay: 5, watched: true },
+    { id: "sop_5", agencyId: AGENCY_ID, title: "The Lead Follow-Up Blueprint", category: "Process", duration: "24 min", requiredByDay: 7, watched: false },
+    { id: "sop_6", agencyId: AGENCY_ID, title: "The Ultimate Insurance Referral Program", category: "Growth", duration: "19 min", requiredByDay: 10, watched: false },
+    { id: "sop_7", agencyId: AGENCY_ID, title: "Objection Handling in the First Call", category: "Sales", duration: "27 min", requiredByDay: 12, watched: false },
+    { id: "sop_8", agencyId: AGENCY_ID, title: "Daily Structure & Team Accountability", category: "Process", duration: "15 min", requiredByDay: 14, watched: false },
+  ],
+
   // Idempotency + dedup registries (would be unique indexes in PostgreSQL)
   _sprintByKey: new Map([["evt_cj_9d41:direct_close:prd_sarah", "spr_direct_close"]]),
   _processedKeys: new Set(["evt_cj_9d41:direct_close:prd_sarah"]), // dedup boundary
@@ -555,7 +568,7 @@ export async function replayProcessingJob(viewer, jobId) {
 const DEMO_SNAPSHOT = structuredClone({
   clients: db.clients, promises: db.promises, evidence: db.evidence, debts: db.debts,
   sprints: db.sprints, windows: db.windows, outcomes: db.outcomes, jobs: db.jobs, audit: db.audit,
-  dailyStats: db.dailyStats,
+  dailyStats: db.dailyStats, sopVideos: db.sopVideos,
 });
 
 export function reseed(mode) {
@@ -576,7 +589,7 @@ export function reseed(mode) {
       db._processedEvents = new Set(saved.processedEvents);
       db.sprintCreationCount = saved.sprintCreationCount;
     } else {
-      Object.assign(db, { clients: [], promises: [], evidence: [], debts: [], sprints: [], windows: [], outcomes: [], jobs: [], dailyStats: [] });
+      Object.assign(db, { clients: [], promises: [], evidence: [], debts: [], sprints: [], windows: [], outcomes: [], jobs: [], dailyStats: [], sopVideos: [] });
       db.audit = [{ id: `aud_${auditSeq++}`, agencyId: AGENCY_ID, at: clock(), actor: "System", actorType: "SYSTEM", action: "LIVE_MODE_READY", target: "ingestion", detail: "Live mode active — capsules, promises, and execution debt will build from ingested CallJoyna transcripts." }];
       db._sprintByKey = new Map();
       db._processedKeys = new Set();
@@ -676,6 +689,56 @@ export function logDailyStat(viewer, input) {
   else db.dailyStats.push(row);
   audit(viewer.agencyId, { actor: viewer.name, actorType: "HUMAN", action: "STAT_LOGGED", target: `${producer.name} · ${input.date}`, detail: `Daily stats logged: ${row.quotes} quotes, ${row.sold} sold, $${row.premium} premium.` });
   return row;
+}
+
+// ── New-Hire Ramp cockpit ────────────────────────────────────────────────────
+// A new producer's first month, the way ISL documents it publicly: a premium
+// pace vs. a month-1 prediction, milestone plan, and the SOP Vault checklist.
+
+const NEW_HIRE = {
+  id: "nh_priya", name: "Priya Anand", role: "Personal Lines Producer · new hire",
+  startLabel: "Started 14 working days ago", dayOfMonth: 14, monthDays: 22,
+  month1Goal: 40000, month2Goal: 100000, mtdPremium: 27200, coach: "Natalie",
+};
+const MILESTONES = [
+  { day: 1, label: "System onboarding + first Morning Huddle" },
+  { day: 2, label: "One Call Close masterclass watched" },
+  { day: 3, label: "First Perfect-Practice role-play passed" },
+  { day: 5, label: "First live quote presented" },
+  { day: 9, label: "First policy sold" },
+  { day: 14, label: "Halfway pace check" },
+  { day: 18, label: "$30k premium written" },
+  { day: 22, label: "$40k — month one complete" },
+];
+
+export function newHireRamp(viewer) {
+  const h = NEW_HIRE;
+  const days = [];
+  for (let d = 1; d <= h.monthDays; d++) {
+    const predicted = Math.round((h.month1Goal / h.monthDays) * d);
+    const actual = d <= h.dayOfMonth ? Math.round(h.mtdPremium * Math.pow(d / h.dayOfMonth, 0.95)) : null;
+    days.push({ day: d, predicted, actual });
+  }
+  const predictedToDate = Math.round((h.month1Goal / h.monthDays) * h.dayOfMonth);
+  const projectedMonth1 = Math.round((h.mtdPremium / h.dayOfMonth) * h.monthDays);
+  const status = projectedMonth1 >= h.month1Goal ? "ON_TRACK" : projectedMonth1 >= h.month1Goal * 0.85 ? "CLOSE" : "BEHIND";
+  const milestones = MILESTONES.map((m, i) => ({ id: `ms_${i}`, day: m.day, label: m.label, done: m.day <= h.dayOfMonth }));
+  const sop = scoped("sopVideos", viewer);
+  return {
+    hire: { ...h, predictedToDate, projectedMonth1, status, aheadBy: h.mtdPremium - predictedToDate },
+    days, milestones,
+    sopVideos: sop,
+    sopWatched: sop.filter((s) => s.watched).length,
+    sopTotal: sop.length,
+  };
+}
+
+export function markSopWatched(viewer, id, watched) {
+  const v = db.sopVideos.find((s) => s.id === id && s.agencyId === viewer.agencyId);
+  if (!v) throw notFound(`SOP video ${id} not found`);
+  v.watched = watched;
+  audit(viewer.agencyId, { actor: viewer.name, actorType: "HUMAN", action: watched ? "SOP_WATCHED" : "SOP_UNWATCHED", target: v.title, detail: `Onboarding SOP marked ${watched ? "watched" : "unwatched"}.` });
+  return v;
 }
 
 export function commandCenter(viewer) {
