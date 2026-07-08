@@ -21,6 +21,9 @@ create table if not exists playbook        (id text primary key, agency_id text 
 create table if not exists processing_job  (id text primary key, agency_id text not null, status text, event_id text, idempotency_key text, data jsonb not null);
 create table if not exists daily_stat      (id text primary key, agency_id text not null, producer_id text, stat_date text, data jsonb not null);
 create table if not exists sop_video       (id text primary key, agency_id text not null, watched boolean, data jsonb not null);
+create table if not exists lead            (id text primary key, agency_id text not null, stage text, data jsonb not null);
+create table if not exists renewal         (id text primary key, agency_id text not null, risk_level text, saved boolean, data jsonb not null);
+create table if not exists cross_sell      (id text primary key, agency_id text not null, data jsonb not null);
 
 -- Small key/value for counters (e.g. the sprint-creation count that proves idempotency).
 create table if not exists meta (key text primary key, value jsonb not null);
@@ -46,6 +49,8 @@ create index if not exists idx_sprint_key        on execution_sprint (idempotenc
 create index if not exists idx_job_key           on processing_job (idempotency_key);
 create index if not exists idx_job_event         on processing_job (event_id);
 create index if not exists idx_audit_tenant      on audit_event (agency_id, action);
+create index if not exists idx_lead_tenant       on lead (agency_id, stage);
+create index if not exists idx_renewal_tenant    on renewal (agency_id, risk_level);
 
 -- Idempotency guarantees as real UNIQUE constraints.
 create unique index if not exists uq_sprint_idem on execution_sprint (idempotency_key);

@@ -245,6 +245,62 @@ export async function markSopWatchedLive(id: string, watched: boolean): Promise<
   return !r.errors;
 }
 
+// ── SDR Lead Cockpit ─────────────────────────────────────────────────────────
+export interface LiveLead {
+  id: string; name: string; source: string; stage: string; potentialPremium: number;
+  touchCount: number; nextTouchIn: number; appointmentSet: boolean; showed: boolean; sdr: string; followState: string;
+}
+export interface LiveLeadCockpit {
+  queue: LiveLead[];
+  funnel: { stage: string; count: number }[];
+  overdueCount: number; dueCount: number; activeCount: number;
+  pipelinePremium: number; atRiskPremium: number; setRate: number; showRate: number;
+  pace: { logged: number; targetMin: number; targetMax: number; pct: number; onPace: boolean };
+}
+export async function fetchLeadCockpit(agencyId = "agy_cherchenko_demo", signal?: AbortSignal): Promise<LiveLeadCockpit | null> {
+  const r = await safe(gql<{ leadCockpit: LiveLeadCockpit }>(
+    `query($id:ID!){ leadCockpit(agencyId:$id){
+      queue{ id name source stage potentialPremium touchCount nextTouchIn appointmentSet showed sdr followState }
+      funnel{ stage count } overdueCount dueCount activeCount pipelinePremium atRiskPremium setRate showRate
+      pace{ logged targetMin targetMax pct onPace } } }`,
+    { id: agencyId }, "usr_devon", signal));
+  return r.data?.leadCockpit ?? null;
+}
+export async function logLeadTouchLive(leadId: string): Promise<boolean> {
+  const r = await safe(gql(`mutation($i:LogLeadTouchInput!){ logLeadTouch(input:$i){ id touchCount followState } }`, { i: { leadId } }, "usr_devon"));
+  return !r.errors;
+}
+export async function setLeadAppointmentLive(leadId: string): Promise<boolean> {
+  const r = await safe(gql(`mutation($i:SetLeadAppointmentInput!){ setLeadAppointment(input:$i){ id stage followState } }`, { i: { leadId } }, "usr_devon"));
+  return !r.errors;
+}
+
+// ── CX / Retention Desk ──────────────────────────────────────────────────────
+export interface LiveRenewal {
+  id: string; clientName: string; product: string; renewalInDays: number;
+  premium: number; changePercent: number; riskLevel: string; saved: boolean; note: string | null;
+}
+export interface LiveCrossSell { id: string; clientName: string; has: string[]; missing: string; potentialPremium: number; trigger: string }
+export interface LiveRetentionDesk {
+  renewals: LiveRenewal[]; saveQueue: LiveRenewal[]; crossSell: LiveCrossSell[];
+  premiumAtRisk: number; crossSellPotential: number; highRiskCount: number;
+  savedCount: number; renewalCount: number; savePct: number; crossSellCount: number;
+}
+export async function fetchRetentionDesk(agencyId = "agy_cherchenko_demo", signal?: AbortSignal): Promise<LiveRetentionDesk | null> {
+  const r = await safe(gql<{ retentionDesk: LiveRetentionDesk }>(
+    `query($id:ID!){ retentionDesk(agencyId:$id){
+      renewals{ id clientName product renewalInDays premium changePercent riskLevel saved note }
+      saveQueue{ id clientName product renewalInDays premium changePercent riskLevel saved note }
+      crossSell{ id clientName has missing potentialPremium trigger }
+      premiumAtRisk crossSellPotential highRiskCount savedCount renewalCount savePct crossSellCount } }`,
+    { id: agencyId }, "usr_renata", signal));
+  return r.data?.retentionDesk ?? null;
+}
+export async function logRetentionSaveLive(renewalId: string, note?: string): Promise<boolean> {
+  const r = await safe(gql(`mutation($i:LogRetentionSaveInput!){ logRetentionSave(input:$i){ id saved } }`, { i: { renewalId, note: note ?? null } }, "usr_renata"));
+  return !r.errors;
+}
+
 // Ready-made operations mirroring the backend schema — handy for wiring any
 // screen to live data without hand-writing queries at the call site.
 export const OPS = {

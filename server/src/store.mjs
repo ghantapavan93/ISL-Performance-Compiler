@@ -62,6 +62,8 @@ export const db = {
     { id: "usr_sarah", agencyId: AGENCY_ID, name: "Sarah", role: "PRODUCER", title: "Personal Lines Producer" },
     { id: "usr_marcus", agencyId: AGENCY_ID, name: "Marcus", role: "PRODUCER", title: "Personal Lines Producer" },
     { id: "usr_elena", agencyId: AGENCY_ID, name: "Elena", role: "ONBOARDING", title: "Onboarding Specialist" },
+    { id: "usr_devon", agencyId: AGENCY_ID, name: "Devon", role: "SDR", title: "Sales Development Rep" },
+    { id: "usr_renata", agencyId: AGENCY_ID, name: "Renata", role: "SERVICE", title: "Customer Experience Manager" },
   ],
 
   producers: [
@@ -261,11 +263,42 @@ export const db = {
     { id: "sop_8", agencyId: AGENCY_ID, title: "Daily Structure & Team Accountability", category: "Process", duration: "15 min", requiredByDay: 14, watched: false },
   ],
 
+  // SDR Lead Cockpit — the Lead Follow-Up Blueprint. nextTouchIn: days until the
+  // next scheduled follow-up (negative = overdue; leads die from no follow-up).
+  leads: [
+    { id: "ld_1", agencyId: AGENCY_ID, name: "Aisha Bello", source: "Internet lead", stage: "WORKING", potentialPremium: 2400, touchCount: 2, nextTouchIn: -2, appointmentSet: false, showed: false, sdr: "Devon" },
+    { id: "ld_2", agencyId: AGENCY_ID, name: "Tom Reyes", source: "Referral", stage: "WORKING", potentialPremium: 3100, touchCount: 1, nextTouchIn: -1, appointmentSet: false, showed: false, sdr: "Devon" },
+    { id: "ld_3", agencyId: AGENCY_ID, name: "Priya Nair", source: "Internet lead", stage: "NEW", potentialPremium: 1900, touchCount: 0, nextTouchIn: 0, appointmentSet: false, showed: false, sdr: "Devon" },
+    { id: "ld_4", agencyId: AGENCY_ID, name: "Chad Whitmore", source: "Aged lead", stage: "WORKING", potentialPremium: 2200, touchCount: 3, nextTouchIn: 0, appointmentSet: false, showed: false, sdr: "Devon" },
+    { id: "ld_5", agencyId: AGENCY_ID, name: "Lena Hoffman", source: "Referral", stage: "APPOINTMENT_SET", potentialPremium: 3600, touchCount: 4, nextTouchIn: 1, appointmentSet: true, showed: false, sdr: "Devon" },
+    { id: "ld_6", agencyId: AGENCY_ID, name: "Marcus Webb", source: "Internet lead", stage: "APPOINTMENT_SET", potentialPremium: 2800, touchCount: 3, nextTouchIn: 2, appointmentSet: true, showed: true, sdr: "Devon" },
+    { id: "ld_7", agencyId: AGENCY_ID, name: "Sofia Duarte", source: "Cold", stage: "HANDED_OFF", potentialPremium: 2500, touchCount: 5, nextTouchIn: 99, appointmentSet: true, showed: true, sdr: "Devon" },
+    { id: "ld_8", agencyId: AGENCY_ID, name: "Grant Mueller", source: "Aged lead", stage: "LOST", potentialPremium: 1700, touchCount: 6, nextTouchIn: 99, appointmentSet: false, showed: false, sdr: "Devon" },
+  ],
+
+  // CX / Retention Desk — renewals (with rate-increase risk) + cross-sell (multi-lining) opportunities.
+  renewals: [
+    { id: "rn_1", agencyId: AGENCY_ID, clientName: "Grace Okafor", product: "Home + Auto", renewalInDays: 12, premium: 3200, changePercent: 18, riskLevel: "HIGH", saved: false, note: "“Another company quoted me lower.”" },
+    { id: "rn_2", agencyId: AGENCY_ID, clientName: "Bill Tran", product: "Auto", renewalInDays: 6, premium: 1450, changePercent: 22, riskLevel: "HIGH", saved: false, note: "Rate up 22% at renewal." },
+    { id: "rn_3", agencyId: AGENCY_ID, clientName: "Nadia Farouk", product: "Home", renewalInDays: 19, premium: 2100, changePercent: 9, riskLevel: "MEDIUM", saved: false, note: "Modest increase; loyal 4 yrs." },
+    { id: "rn_4", agencyId: AGENCY_ID, clientName: "Owen Pierce", product: "Renters + Auto", renewalInDays: 3, premium: 1600, changePercent: 4, riskLevel: "LOW", saved: true, note: "Re-rated, save call done." },
+    { id: "rn_5", agencyId: AGENCY_ID, clientName: "Dana Cole", product: "Auto", renewalInDays: 27, premium: 1250, changePercent: 15, riskLevel: "MEDIUM", saved: false, note: "First-year renewal." },
+  ],
+
+  // Cross-sell / multi-lining radar — clients with lines they don't yet carry.
+  crossSell: [
+    { id: "cs_1", agencyId: AGENCY_ID, clientName: "Robert Daniels", has: ["Auto", "Renters"], missing: "Life", potentialPremium: 640, trigger: "New lease + first child on file" },
+    { id: "cs_2", agencyId: AGENCY_ID, clientName: "Elizabeth Warren-Hale", has: ["Home", "Auto"], missing: "Umbrella", potentialPremium: 380, trigger: "New home value flagged on call" },
+    { id: "cs_3", agencyId: AGENCY_ID, clientName: "Nadia Farouk", has: ["Home"], missing: "Auto (bundle)", potentialPremium: 1400, trigger: "Mono-line home, no auto on file" },
+    { id: "cs_4", agencyId: AGENCY_ID, clientName: "Owen Pierce", has: ["Renters", "Auto"], missing: "Umbrella", potentialPremium: 340, trigger: "High liability exposure" },
+  ],
+
   // Idempotency + dedup registries (would be unique indexes in PostgreSQL)
   _sprintByKey: new Map([["evt_cj_9d41:direct_close:prd_sarah", "spr_direct_close"]]),
   _processedKeys: new Set(["evt_cj_9d41:direct_close:prd_sarah"]), // dedup boundary
   _processedEvents: new Set(["evt_cj_9d41"]),
   sprintCreationCount: 1, // proves replay never duplicates
+  leadTouchesToday: 7, // SDR pace-of-day counter (vs the 15–20 opportunities target)
 };
 
 // ── Tenant scoping ───────────────────────────────────────────────────────────
@@ -568,7 +601,7 @@ export async function replayProcessingJob(viewer, jobId) {
 const DEMO_SNAPSHOT = structuredClone({
   clients: db.clients, promises: db.promises, evidence: db.evidence, debts: db.debts,
   sprints: db.sprints, windows: db.windows, outcomes: db.outcomes, jobs: db.jobs, audit: db.audit,
-  dailyStats: db.dailyStats, sopVideos: db.sopVideos,
+  dailyStats: db.dailyStats, sopVideos: db.sopVideos, leads: db.leads, renewals: db.renewals, crossSell: db.crossSell,
 });
 
 export function reseed(mode) {
@@ -579,6 +612,7 @@ export function reseed(mode) {
     db._processedKeys = new Set(["evt_cj_9d41:direct_close:prd_sarah"]);
     db._processedEvents = new Set(["evt_cj_9d41"]);
     db.sprintCreationCount = 1;
+    db.leadTouchesToday = 7;
   } else {
     // Restore a persisted live dataset if one exists (PERSIST=1), else start clean.
     const saved = loadState();
@@ -589,7 +623,7 @@ export function reseed(mode) {
       db._processedEvents = new Set(saved.processedEvents);
       db.sprintCreationCount = saved.sprintCreationCount;
     } else {
-      Object.assign(db, { clients: [], promises: [], evidence: [], debts: [], sprints: [], windows: [], outcomes: [], jobs: [], dailyStats: [], sopVideos: [] });
+      Object.assign(db, { clients: [], promises: [], evidence: [], debts: [], sprints: [], windows: [], outcomes: [], jobs: [], dailyStats: [], sopVideos: [], leads: [], renewals: [], crossSell: [] });
       db.audit = [{ id: `aud_${auditSeq++}`, agencyId: AGENCY_ID, at: clock(), actor: "System", actorType: "SYSTEM", action: "LIVE_MODE_READY", target: "ingestion", detail: "Live mode active — capsules, promises, and execution debt will build from ingested CallJoyna transcripts." }];
       db._sprintByKey = new Map();
       db._processedKeys = new Set();
@@ -739,6 +773,125 @@ export function markSopWatched(viewer, id, watched) {
   v.watched = watched;
   audit(viewer.agencyId, { actor: viewer.name, actorType: "HUMAN", action: watched ? "SOP_WATCHED" : "SOP_UNWATCHED", target: v.title, detail: `Onboarding SOP marked ${watched ? "watched" : "unwatched"}.` });
   return v;
+}
+
+// ── SDR Lead Cockpit ─────────────────────────────────────────────────────────
+// The persona ISL calls the "lead machine." A lead dies from one thing: no
+// follow-up. This cockpit answers "who do I call next, and who is slipping?" and
+// paces the rep against the public 15–20 opportunities/day standard.
+
+const LEAD_TARGET_MIN = 15;
+const LEAD_TARGET_MAX = 20;
+const TERMINAL_LEAD_STAGES = ["HANDED_OFF", "LOST"];
+
+function leadFollowState(l) {
+  if (TERMINAL_LEAD_STAGES.includes(l.stage)) return "DONE";
+  if (l.nextTouchIn < 0) return "OVERDUE";
+  if (l.nextTouchIn === 0) return "DUE";
+  return "SCHEDULED";
+}
+
+export function leadCockpit(viewer) {
+  const leads = scoped("leads", viewer).map((l) => ({ ...l, followState: leadFollowState(l) }));
+  const active = leads.filter((l) => !TERMINAL_LEAD_STAGES.includes(l.stage));
+  const overdue = active.filter((l) => l.followState === "OVERDUE");
+  const due = active.filter((l) => l.followState === "DUE");
+  // Work queue: overdue first, then due today, then soonest scheduled.
+  const queue = [...active].sort((a, b) => a.nextTouchIn - b.nextTouchIn);
+
+  const created = leads.length;
+  const appointmentSet = leads.filter((l) => l.appointmentSet).length;
+  const showed = leads.filter((l) => l.showed).length;
+  const handedOff = leads.filter((l) => l.stage === "HANDED_OFF").length;
+  const funnel = [
+    { stage: "Created", count: created },
+    { stage: "Appointment set", count: appointmentSet },
+    { stage: "Showed", count: showed },
+    { stage: "Handed to producer", count: handedOff },
+  ];
+
+  const pipelinePremium = active.reduce((s, l) => s + (l.potentialPremium || 0), 0);
+  const atRiskPremium = overdue.reduce((s, l) => s + (l.potentialPremium || 0), 0);
+
+  return {
+    queue,
+    overdueCount: overdue.length,
+    dueCount: due.length,
+    activeCount: active.length,
+    funnel,
+    pipelinePremium,
+    atRiskPremium,
+    setRate: created ? Math.round((appointmentSet / created) * 100) : 0,
+    showRate: appointmentSet ? Math.round((showed / appointmentSet) * 100) : 0,
+    pace: {
+      logged: db.leadTouchesToday,
+      targetMin: LEAD_TARGET_MIN,
+      targetMax: LEAD_TARGET_MAX,
+      pct: Math.min(100, Math.round((db.leadTouchesToday / LEAD_TARGET_MAX) * 100)),
+      onPace: db.leadTouchesToday >= LEAD_TARGET_MIN,
+    },
+  };
+}
+
+export function logLeadTouch(viewer, { leadId }) {
+  requireRole(viewer, ["OWNER", "TEAM_LEAD", "SDR"]);
+  const l = db.leads.find((x) => x.id === leadId && x.agencyId === viewer.agencyId);
+  if (!l) throw notFound(`Lead ${leadId} not found`);
+  l.touchCount += 1;
+  l.nextTouchIn = 2; // cadence: next follow-up scheduled two days out
+  if (l.stage === "NEW") l.stage = "WORKING";
+  db.leadTouchesToday += 1;
+  audit(viewer.agencyId, { actor: viewer.name, actorType: "HUMAN", action: "LEAD_TOUCHED", target: `${l.name} · ${l.source}`, detail: `Follow-up logged (touch #${l.touchCount}). Next touch scheduled in 2 days. Day pace ${db.leadTouchesToday}/${LEAD_TARGET_MAX}.` });
+  return { ...l, followState: leadFollowState(l) };
+}
+
+export function setLeadAppointment(viewer, { leadId }) {
+  requireRole(viewer, ["OWNER", "TEAM_LEAD", "SDR"]);
+  const l = db.leads.find((x) => x.id === leadId && x.agencyId === viewer.agencyId);
+  if (!l) throw notFound(`Lead ${leadId} not found`);
+  l.appointmentSet = true;
+  l.stage = "APPOINTMENT_SET";
+  l.nextTouchIn = 1;
+  audit(viewer.agencyId, { actor: viewer.name, actorType: "HUMAN", action: "LEAD_APPOINTMENT_SET", target: `${l.name} · ${l.source}`, detail: `Appointment set — moved to the producer handoff funnel. Potential premium $${l.potentialPremium}.` });
+  return { ...l, followState: leadFollowState(l) };
+}
+
+// ── CX / Retention Desk ──────────────────────────────────────────────────────
+// The service persona. Two jobs: keep the book (renewals + rate-increase saves)
+// and grow the book (multi-lining / cross-sell). Answers "who is about to leave,
+// and where is the untapped premium already sitting in my book?"
+
+export function retentionDesk(viewer) {
+  const renewals = scoped("renewals", viewer);
+  const crossSell = scoped("crossSell", viewer);
+  const sorted = [...renewals].sort((a, b) => a.renewalInDays - b.renewalInDays);
+  const saveQueue = sorted.filter((r) => !r.saved);
+  const saved = renewals.filter((r) => r.saved).length;
+  const premiumAtRisk = renewals.filter((r) => !r.saved && r.riskLevel === "HIGH").reduce((s, r) => s + r.premium, 0);
+  const highRiskCount = renewals.filter((r) => r.riskLevel === "HIGH" && !r.saved).length;
+  const crossSellPotential = crossSell.reduce((s, c) => s + (c.potentialPremium || 0), 0);
+  return {
+    renewals: sorted,
+    saveQueue,
+    crossSell,
+    premiumAtRisk,
+    crossSellPotential,
+    highRiskCount,
+    savedCount: saved,
+    renewalCount: renewals.length,
+    savePct: renewals.length ? Math.round((saved / renewals.length) * 100) : 0,
+    crossSellCount: crossSell.length,
+  };
+}
+
+export function logRetentionSave(viewer, { renewalId, note }) {
+  requireRole(viewer, ["OWNER", "TEAM_LEAD", "SERVICE"]);
+  const r = db.renewals.find((x) => x.id === renewalId && x.agencyId === viewer.agencyId);
+  if (!r) throw notFound(`Renewal ${renewalId} not found`);
+  r.saved = true;
+  if (note) r.note = note;
+  audit(viewer.agencyId, { actor: viewer.name, actorType: "HUMAN", action: "RETENTION_SAVE_LOGGED", target: `${r.clientName} · ${r.product}`, detail: `Save call logged for a ${r.changePercent}% renewal increase. Premium retained: $${r.premium}.${note ? ` Note: ${note}` : ""}` });
+  return r;
 }
 
 export function commandCenter(viewer) {

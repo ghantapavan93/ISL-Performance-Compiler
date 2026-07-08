@@ -4,7 +4,7 @@ import { AnimatePresence, motion } from "framer-motion";
 import {
   LayoutGrid, UserRound, Handshake, Radar, FileSearch, Rocket,
   ShieldCheck, TrendingUp, Layers, Building2, Activity, ScrollText, ChevronDown, Play,
-  Sunrise, Heart, Waypoints, BarChart3,
+  Sunrise, Heart, Waypoints, BarChart3, PhoneOutgoing, HeartPulse,
 } from "lucide-react";
 import { useStore } from "../state/store";
 import { useStory } from "../state/story";
@@ -19,6 +19,8 @@ function routeBackdrop(pathname: string): string {
   if (pathname.startsWith("/huddle")) return "/img/bg/call-signal.png";
   if (pathname.startsWith("/stats")) return "/img/bg/outcome.png";
   if (pathname.startsWith("/ramp")) return "/img/bg/loop.png";
+  if (pathname.startsWith("/leads")) return "/img/bg/call-signal.png";
+  if (pathname.startsWith("/retention")) return "/img/bg/promise.png";
   if (pathname.startsWith("/me")) return "/img/bg/outcome.png";
   if (pathname.startsWith("/clients")) return "/img/bg/call-signal.png";
   if (pathname.startsWith("/promises")) return "/img/bg/promise.png";
@@ -42,6 +44,8 @@ const NAV = [
     { to: "/me", label: "My Coaching", icon: Heart },
   ]},
   { section: "Operate", items: [
+    { to: "/leads", label: "SDR Lead Cockpit", icon: PhoneOutgoing },
+    { to: "/retention", label: "Retention Desk", icon: HeartPulse },
     { to: "/clients/cli_elizabeth", label: "Continuity Capsules", icon: UserRound },
     { to: "/promises", label: "Promise Ledger", icon: Handshake },
   ]},

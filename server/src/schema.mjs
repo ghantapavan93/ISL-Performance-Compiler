@@ -12,10 +12,12 @@ import {
   correctVerificationCall, publishPlaybookVersion, replayProcessingJob,
   ingestEvent, notFound, modeStatus, reseed, statTracker, logDailyStat,
   newHireRamp, markSopWatched,
+  leadCockpit, logLeadTouch, setLeadAppointment,
+  retentionDesk, logRetentionSave,
 } from "./store.mjs";
 
 const typeDefs = /* GraphQL */ `
-  enum Role { OWNER TEAM_LEAD PRODUCER SERVICE ONBOARDING }
+  enum Role { OWNER TEAM_LEAD PRODUCER SERVICE ONBOARDING SDR }
 
   type User { id: ID! name: String! title: String role: Role! agencyId: ID! }
   type Agency { id: ID! name: String! location: String states: [String!]! productLines: [String!]! plan: String! }
@@ -166,6 +168,33 @@ const typeDefs = /* GraphQL */ `
   type SopVideo { id: ID! title: String! category: String! duration: String! requiredByDay: Int! watched: Boolean! }
   type NewHireRamp { hire: NewHire! days: [RampDay!]! milestones: [Milestone!]! sopVideos: [SopVideo!]! sopWatched: Int! sopTotal: Int! }
 
+  # ── SDR Lead Cockpit ───────────────────────────────────────────────────────
+  type Lead {
+    id: ID! name: String! source: String! stage: String!
+    potentialPremium: Int! touchCount: Int! nextTouchIn: Int!
+    appointmentSet: Boolean! showed: Boolean! sdr: String! followState: String!
+  }
+  type FunnelStage { stage: String! count: Int! }
+  type LeadPace { logged: Int! targetMin: Int! targetMax: Int! pct: Int! onPace: Boolean! }
+  type LeadCockpit {
+    queue: [Lead!]! funnel: [FunnelStage!]!
+    overdueCount: Int! dueCount: Int! activeCount: Int!
+    pipelinePremium: Int! atRiskPremium: Int!
+    setRate: Int! showRate: Int! pace: LeadPace!
+  }
+
+  # ── CX / Retention Desk ────────────────────────────────────────────────────
+  type Renewal {
+    id: ID! clientName: String! product: String! renewalInDays: Int!
+    premium: Int! changePercent: Int! riskLevel: String! saved: Boolean! note: String
+  }
+  type CrossSell { id: ID! clientName: String! has: [String!]! missing: String! potentialPremium: Int! trigger: String! }
+  type RetentionDesk {
+    renewals: [Renewal!]! saveQueue: [Renewal!]! crossSell: [CrossSell!]!
+    premiumAtRisk: Int! crossSellPotential: Int!
+    highRiskCount: Int! savedCount: Int! renewalCount: Int! savePct: Int! crossSellCount: Int!
+  }
+
   type Query {
     viewer: User
     agency(id: ID!): Agency
@@ -187,6 +216,8 @@ const typeDefs = /* GraphQL */ `
     dataMode: DataMode!
     statTracker(agencyId: ID!): StatTracker!
     newHireRamp(agencyId: ID!): NewHireRamp!
+    leadCockpit(agencyId: ID!): LeadCockpit!
+    retentionDesk(agencyId: ID!): RetentionDesk!
   }
 
   input ReviewEvidenceInput { spanId: ID! decision: String! coachingNote: String }
@@ -196,6 +227,9 @@ const typeDefs = /* GraphQL */ `
   input PublishPlaybookInput { playbookId: ID! version: String! changelog: String }
   input IngestEventInput { eventType: String! eventId: String! idempotencyKey: String! transcript: String clientName: String producerName: String forceFail: Boolean }
   input LogDailyStatInput { producerId: ID! date: String! dials: Int quotes: Int sold: Int premium: Int referralAsks: Int reviewAsks: Int talkTimeMin: Int }
+  input LogLeadTouchInput { leadId: ID! }
+  input SetLeadAppointmentInput { leadId: ID! }
+  input LogRetentionSaveInput { renewalId: ID! note: String }
 
   type Mutation {
     reviewEvidence(input: ReviewEvidenceInput!): EvidenceSpan!
@@ -208,6 +242,9 @@ const typeDefs = /* GraphQL */ `
     setDataMode(mode: String!): DataMode!
     logDailyStat(input: LogDailyStatInput!): DailyStat!
     markSopWatched(id: ID!, watched: Boolean!): SopVideo!
+    logLeadTouch(input: LogLeadTouchInput!): Lead!
+    setLeadAppointment(input: SetLeadAppointmentInput!): Lead!
+    logRetentionSave(input: LogRetentionSaveInput!): Renewal!
   }
 `;
 
@@ -235,6 +272,8 @@ const resolvers = {
     dataMode: () => modeStatus(),
     statTracker: (_p, { agencyId }, ctx) => { assertTenant(ctx.viewer, agencyId); return statTracker(ctx.viewer); },
     newHireRamp: (_p, { agencyId }, ctx) => { assertTenant(ctx.viewer, agencyId); return newHireRamp(ctx.viewer); },
+    leadCockpit: (_p, { agencyId }, ctx) => { assertTenant(ctx.viewer, agencyId); return leadCockpit(ctx.viewer); },
+    retentionDesk: (_p, { agencyId }, ctx) => { assertTenant(ctx.viewer, agencyId); return retentionDesk(ctx.viewer); },
   },
 
   Mutation: {
@@ -254,6 +293,9 @@ const resolvers = {
     },
     logDailyStat: (_p, { input }, ctx) => logDailyStat(ctx.viewer, input),
     markSopWatched: (_p, { id, watched }, ctx) => markSopWatched(ctx.viewer, id, watched),
+    logLeadTouch: (_p, { input }, ctx) => logLeadTouch(ctx.viewer, input),
+    setLeadAppointment: (_p, { input }, ctx) => setLeadAppointment(ctx.viewer, input),
+    logRetentionSave: (_p, { input }, ctx) => logRetentionSave(ctx.viewer, input),
   },
 
   // Field resolvers for nested relationships

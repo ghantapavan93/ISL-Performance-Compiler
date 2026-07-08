@@ -29,6 +29,8 @@ export const users: User[] = [
   { id: "usr_sarah", agencyId: agency.id, name: "Sarah", role: "PRODUCER", title: "Personal Lines Producer", initials: "SA", photo: "/img/people/sarah.jpg" },
   { id: "usr_marcus", agencyId: agency.id, name: "Marcus", role: "PRODUCER", title: "Personal Lines Producer", initials: "MA", photo: "/img/people/marcus.jpg" },
   { id: "usr_elena", agencyId: agency.id, name: "Elena", role: "ONBOARDING", title: "Onboarding Specialist", initials: "EL", photo: "/img/people/elena.jpg" },
+  { id: "usr_devon", agencyId: agency.id, name: "Devon", role: "SDR", title: "Sales Development Rep", initials: "DE" },
+  { id: "usr_renata", agencyId: agency.id, name: "Renata", role: "SERVICE", title: "Customer Experience Manager", initials: "RE" },
 ];
 
 // ── Producers ────────────────────────────────────────────────────────────────

@@ -12,6 +12,8 @@ const CommandCenter = lazy(() => import("./pages/CommandCenter"));
 const HuddleBrief = lazy(() => import("./pages/HuddleBrief"));
 const DailyStatTracker = lazy(() => import("./pages/DailyStatTracker"));
 const NewHireRamp = lazy(() => import("./pages/NewHireRamp"));
+const SDRCockpit = lazy(() => import("./pages/SDRCockpit"));
+const RetentionDesk = lazy(() => import("./pages/RetentionDesk"));
 const MyCoaching = lazy(() => import("./pages/MyCoaching"));
 const DataFlow = lazy(() => import("./pages/DataFlow"));
 const ClientCapsule = lazy(() => import("./pages/ClientCapsule"));
@@ -58,6 +60,8 @@ function AppRoutes() {
         <Route path="/huddle" element={<HuddleBrief />} />
         <Route path="/stats" element={<DailyStatTracker />} />
         <Route path="/ramp" element={<NewHireRamp />} />
+        <Route path="/leads" element={<SDRCockpit />} />
+        <Route path="/retention" element={<RetentionDesk />} />
         <Route path="/me" element={<MyCoaching />} />
         <Route path="/architecture" element={<DataFlow />} />
         <Route path="/clients/:id" element={<ClientCapsule />} />

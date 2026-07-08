@@ -34,6 +34,9 @@ const TABLES = [
   { key: "jobs", table: "processing_job", cols: [["status", (r) => r.status], ["event_id", (r) => r.eventId], ["idempotency_key", (r) => r.idempotencyKey]] },
   { key: "dailyStats", table: "daily_stat", cols: [["producer_id", (r) => r.producerId], ["stat_date", (r) => r.date]] },
   { key: "sopVideos", table: "sop_video", cols: [["watched", (r) => r.watched]] },
+  { key: "leads", table: "lead", cols: [["stage", (r) => r.stage]] },
+  { key: "renewals", table: "renewal", cols: [["risk_level", (r) => r.riskLevel], ["saved", (r) => r.saved]] },
+  { key: "crossSell", table: "cross_sell", cols: [] },
 ];
 
 export async function ensureSchema() {

@@ -180,5 +180,45 @@ await gql(`mutation{ markSopWatched(id:"sop_5",watched:true){ id watched } }`, {
 const sopAfter = (await gql(`{ newHireRamp(agencyId:"agy_cherchenko_demo"){ sopWatched } }`)).data.newHireRamp.sopWatched;
 check("SOP Video Vault: marking watched updates progress", sopAfter === sopBefore + 1, `${sopBefore} → ${sopAfter} watched`);
 
+// 28 · SDR Lead Cockpit — aggregates the follow-up queue, funnel + daily pace
+const lc = (await gql(`{ leadCockpit(agencyId:"agy_cherchenko_demo"){ queue{ id followState } funnel{ stage count } overdueCount activeCount pipelinePremium pace{ logged targetMin targetMax onPace } } }`, {}, "usr_devon")).data?.leadCockpit;
+check("SDR Lead Cockpit: queue + funnel + 15–20/day pace",
+  lc?.queue?.length >= 1 && lc?.funnel?.length === 4 && lc?.pace?.targetMax === 20 && lc?.pipelinePremium > 0,
+  `${lc?.queue?.length} in queue, ${lc?.overdueCount} overdue, pace ${lc?.pace?.logged}/${lc?.pace?.targetMax}`);
+
+// 29 · Log a follow-up — advances the touch count and the day pace
+const paceBefore = (await gql(`{ leadCockpit(agencyId:"agy_cherchenko_demo"){ pace{ logged } } }`, {}, "usr_devon")).data.leadCockpit.pace.logged;
+const touched = await gql(`mutation{ logLeadTouch(input:{leadId:"ld_4"}){ id touchCount followState } }`, {}, "usr_devon");
+const paceAfter = (await gql(`{ leadCockpit(agencyId:"agy_cherchenko_demo"){ pace{ logged } } }`, {}, "usr_devon")).data.leadCockpit.pace.logged;
+check("SDR: logging a follow-up resets cadence + moves the day pace",
+  touched.data?.logLeadTouch?.followState === "SCHEDULED" && paceAfter === paceBefore + 1, `pace ${paceBefore} → ${paceAfter}`);
+
+// 30 · Set an appointment — lead advances into the producer-handoff funnel
+const appt = await gql(`mutation{ setLeadAppointment(input:{leadId:"ld_3"}){ id stage appointmentSet } }`, {}, "usr_devon");
+check("SDR: setting an appointment advances the funnel", appt.data?.setLeadAppointment?.stage === "APPOINTMENT_SET" && appt.data?.setLeadAppointment?.appointmentSet === true);
+
+// 31 · RBAC — a PRODUCER may not work the SDR lead queue
+const leadDenied = await gql(`mutation{ logLeadTouch(input:{leadId:"ld_1"}){ id } }`, {}, "usr_sarah");
+check("RBAC: producer blocked from the SDR lead queue", leadDenied.errors?.[0]?.extensions?.code === "FORBIDDEN");
+
+// 32 · CX Retention Desk — renewal save queue + premium at risk + cross-sell radar
+const rd = (await gql(`{ retentionDesk(agencyId:"agy_cherchenko_demo"){ renewals{ id renewalInDays } saveQueue{ id } crossSell{ id potentialPremium } premiumAtRisk highRiskCount crossSellPotential savePct } }`, {}, "usr_renata")).data?.retentionDesk;
+const sortedOk = rd?.renewals?.every((r, i, a) => i === 0 || a[i - 1].renewalInDays <= r.renewalInDays);
+check("CX Retention Desk: renewals (soonest-first) + at-risk premium + cross-sell",
+  rd?.renewals?.length >= 1 && sortedOk && rd?.premiumAtRisk > 0 && rd?.crossSellPotential > 0,
+  `${rd?.renewals?.length} renewals, $${rd?.premiumAtRisk} at risk, $${rd?.crossSellPotential} cross-sell`);
+
+// 33 · Log a retention save — removes it from the at-risk premium
+const riskBefore = (await gql(`{ retentionDesk(agencyId:"agy_cherchenko_demo"){ premiumAtRisk savedCount } }`, {}, "usr_renata")).data.retentionDesk;
+const saved = await gql(`mutation{ logRetentionSave(input:{renewalId:"rn_2",note:"Re-rated with two deductible options."}){ id saved } }`, {}, "usr_renata");
+const riskAfter = (await gql(`{ retentionDesk(agencyId:"agy_cherchenko_demo"){ premiumAtRisk savedCount } }`, {}, "usr_renata")).data.retentionDesk;
+check("CX: logging a save retires the renewal from premium-at-risk",
+  saved.data?.logRetentionSave?.saved === true && riskAfter.premiumAtRisk <= riskBefore.premiumAtRisk && riskAfter.savedCount >= riskBefore.savedCount,
+  `at-risk ${riskBefore.premiumAtRisk} → ${riskAfter.premiumAtRisk}`);
+
+// 34 · RBAC — an SDR may not log retention saves (service desk only)
+const saveDenied = await gql(`mutation{ logRetentionSave(input:{renewalId:"rn_1"}){ id } }`, {}, "usr_devon");
+check("RBAC: SDR blocked from the CX retention desk", saveDenied.errors?.[0]?.extensions?.code === "FORBIDDEN");
+
 console.log(`\n─── ${pass} passed · ${fail} failed ───\n`);
 process.exit(fail ? 1 : 0);

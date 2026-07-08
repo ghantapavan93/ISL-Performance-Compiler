@@ -4,7 +4,7 @@
 // /server/schema.graphql. Tenant-ready: every root entity carries agencyId.
 // ─────────────────────────────────────────────────────────────────────────────
 
-export type Role = "OWNER" | "TEAM_LEAD" | "PRODUCER" | "SERVICE" | "ONBOARDING";
+export type Role = "OWNER" | "TEAM_LEAD" | "PRODUCER" | "SERVICE" | "ONBOARDING" | "SDR";
 
 export interface Agency {
   id: string;
