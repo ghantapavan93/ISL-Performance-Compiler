@@ -15,6 +15,7 @@ const NewHireRamp = lazy(() => import("./pages/NewHireRamp"));
 const SDRCockpit = lazy(() => import("./pages/SDRCockpit"));
 const RetentionDesk = lazy(() => import("./pages/RetentionDesk"));
 const Copilot = lazy(() => import("./pages/Copilot"));
+const FutureVision = lazy(() => import("./pages/FutureVision"));
 const MyCoaching = lazy(() => import("./pages/MyCoaching"));
 const DataFlow = lazy(() => import("./pages/DataFlow"));
 const ClientCapsule = lazy(() => import("./pages/ClientCapsule"));
@@ -64,6 +65,7 @@ function AppRoutes() {
         <Route path="/leads" element={<SDRCockpit />} />
         <Route path="/retention" element={<RetentionDesk />} />
         <Route path="/copilot" element={<Copilot />} />
+        <Route path="/vision" element={<FutureVision />} />
         <Route path="/me" element={<MyCoaching />} />
         <Route path="/architecture" element={<DataFlow />} />
         <Route path="/clients/:id" element={<ClientCapsule />} />

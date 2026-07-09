@@ -1,8 +1,8 @@
 import { motion } from "framer-motion";
-import { Building2, ToggleLeft, ToggleRight, Plug } from "lucide-react";
+import { Link } from "react-router-dom";
+import { Building2, ToggleLeft, ToggleRight, Plug, Telescope, ArrowRight } from "lucide-react";
 import { agency, rolloutSteps, featureFlags, integrations } from "../lib/seed";
 import { Card, Chip, StatusChip, PageHeader, SectionLabel, ComplianceNote } from "../components/ui";
-import VisionShowcase from "../components/VisionShowcase";
 
 export default function RolloutControl() {
   return (
@@ -85,8 +85,24 @@ export default function RolloutControl() {
         </div>
       </div>
 
-      {/* Future vision — running concept mockups on real photography */}
-      <VisionShowcase />
+      {/* Future vision now lives on its own page — point there */}
+      <Link to="/vision" className="mt-8 block">
+        <Card className="glass-hover group flex flex-wrap items-center gap-4 overflow-hidden border-gold/25 p-6">
+          <div className="grid size-11 shrink-0 place-items-center rounded-2xl border border-gold/25 bg-gold/10 text-gold-soft">
+            <Telescope size={19} />
+          </div>
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-2">
+              <span className="text-[15px] font-semibold text-white">Future Vision — the roadmap as running software</span>
+              <Chip tone="gold">Concept</Chip>
+            </div>
+            <p className="mt-1 text-[13px] text-mist">Seven future capabilities, each a live animated product screen. Opportunity Radar, Retention Risk, Cross-Agency Benchmarking, Playbook Marketplace and more.</p>
+          </div>
+          <span className="inline-flex items-center gap-1.5 rounded-lg bg-gold px-4 py-2.5 text-[13px] font-semibold text-ink transition-transform group-hover:translate-x-0.5">
+            Explore <ArrowRight size={14} />
+          </span>
+        </Card>
+      </Link>
 
       <ComplianceNote>
         Tenant isolation is enforced at the data layer — every entity carries agency_id with row-level security.

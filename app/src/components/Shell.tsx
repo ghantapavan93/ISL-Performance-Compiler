@@ -4,7 +4,7 @@ import { AnimatePresence, motion, useScroll, useTransform } from "framer-motion"
 import {
   LayoutGrid, UserRound, Handshake, Radar, FileSearch, Rocket,
   ShieldCheck, TrendingUp, Layers, Building2, Activity, ScrollText, ChevronDown, Play,
-  Sunrise, Heart, Waypoints, BarChart3, PhoneOutgoing, HeartPulse, Sparkles,
+  Sunrise, Heart, Waypoints, BarChart3, PhoneOutgoing, HeartPulse, Sparkles, Telescope,
 } from "lucide-react";
 import { useStore } from "../state/store";
 import { useStory } from "../state/story";
@@ -17,6 +17,7 @@ import AuditDrawer from "./AuditDrawer";
 function routeBackdrop(pathname: string): string {
   if (pathname.startsWith("/command-center")) return "/img/bg/loop.png";
   if (pathname.startsWith("/copilot")) return "/img/bg/hero-aurora.png";
+  if (pathname.startsWith("/vision")) return "/img/bg/hero-aurora.png";
   if (pathname.startsWith("/huddle")) return "/img/bg/call-signal.png";
   if (pathname.startsWith("/stats")) return "/img/bg/outcome.png";
   if (pathname.startsWith("/ramp")) return "/img/bg/loop.png";
@@ -147,6 +148,22 @@ export default function Shell() {
           <div className="text-[10px] text-mist">Tenant</div>
           <div className="text-[12px] font-semibold text-fog">Cherchenko Demo Agency</div>
         </div>
+
+        {/* Future Vision — deliberately top-level, gold-accented, every role */}
+        <NavLink
+          to="/vision"
+          className={({ isActive }) =>
+            `group mx-3 mb-4 flex items-center gap-2.5 rounded-xl border px-3 py-2.5 text-[13px] font-semibold transition-all ${
+              isActive
+                ? "border-gold/55 bg-gold/15 text-white shadow-glow-gold"
+                : "border-gold/25 bg-gradient-to-r from-gold/12 to-amber/[0.04] text-gold-soft hover:border-gold/45 hover:text-white"
+            }`
+          }
+        >
+          <Telescope size={15} />
+          Future Vision
+          <span className="ml-auto rounded-full bg-gold/20 px-1.5 py-0.5 font-mono text-[9px] tracking-wider text-gold-soft">ROADMAP</span>
+        </NavLink>
 
         <nav className="flex-1 space-y-5 overflow-y-auto px-3 pb-4">
           {NAV.map((group) => {

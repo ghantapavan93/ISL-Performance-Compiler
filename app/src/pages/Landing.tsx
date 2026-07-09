@@ -10,6 +10,7 @@ import {
   ShieldCheck, TrendingUp, Handshake, FileSearch, Layers, Building2,
   Activity, LayoutGrid, Bot, GitBranch, Fingerprint, ScrollText,
   Car, Home, Umbrella, HeartPulse, Briefcase, Waves, Bike, Caravan, Building, Flame,
+  Telescope, ShieldAlert, BarChart3, Trophy, Store,
 } from "lucide-react";
 
 gsap.registerPlugin(ScrollTrigger, ScrollSmoother, SplitText);
@@ -105,6 +106,15 @@ const GUARDRAILS = [
   { icon: ScrollText, title: "Every decision audited", desc: "Every AI output carries evidence, confidence, source, and playbook version. Every human approval or correction is a first-class audit event." },
   { icon: GitBranch, title: "Versioned playbooks", desc: "Producers are never scored against rules they weren't coached on. Findings cite the exact playbook version." },
   { icon: Fingerprint, title: "Idempotent by design", desc: "Duplicate event deliveries are parked by key. Replays recover failures without a second sprint ever being created." },
+];
+
+const FUTURE = [
+  { icon: Radar, t: "Product Opportunity Radar", d: "Context → ranked review opportunities for a licensed agent." },
+  { icon: ShieldAlert, t: "Retention Risk Radar", d: "“My rate went up” triggers the save playbook before renewal." },
+  { icon: HeartPulse, t: "Life-Event Intelligence", d: "New home, teen driver, new baby — caught in conversation." },
+  { icon: BarChart3, t: "Cross-Agency Benchmarking", d: "Verified behaviors compared across every ISL agency." },
+  { icon: Trophy, t: "Best-Producer Pattern Library", d: "Top-producer moves compiled into the next playbook." },
+  { icon: Store, t: "Playbook Marketplace", d: "Activate the ISL modules an agency needs, version-pinned." },
 ];
 
 const VOCAB = [
@@ -586,6 +596,49 @@ export default function Landing() {
               </div>
             ))}
           </div>
+        </div>
+      </section>
+
+      {/* Future vision teaser — front-and-center, links to the full page */}
+      <section className="relative z-10 overflow-hidden border-t border-white/6 py-24">
+        <img src="/img/hero-skyline.jpg" alt="" data-speed="0.85" className="photo-dark absolute inset-0 h-full w-full object-cover opacity-[0.14]" />
+        <div className="absolute inset-0 bg-gradient-to-b from-ink via-ink/70 to-ink" />
+        <div className="relative mx-auto max-w-6xl px-6">
+          <div data-reveal className="mb-10 flex flex-wrap items-end justify-between gap-5">
+            <div className="max-w-2xl">
+              <div className="label-caps mb-3 text-gold-soft/90!">Future vision</div>
+              <h2 className="font-display text-4xl leading-[1.08] tracking-tight text-white sm:text-[46px]">
+                The roadmap this layer unlocks — <span className="iris-text">rendered as running software.</span>
+              </h2>
+              <p className="mt-4 max-w-xl text-[15px] leading-relaxed text-mist">
+                Not slideware. Every future capability is a live, animated product screen — a preview of where the
+                connective execution layer goes next.
+              </p>
+            </div>
+            <Link
+              to="/vision"
+              className="group inline-flex shrink-0 items-center gap-2 rounded-xl bg-gold px-6 py-3.5 text-[14px] font-semibold text-ink shadow-glow-gold transition-all hover:bg-gold-soft"
+            >
+              <Telescope size={16} /> Explore the Future Vision
+              <ArrowRight size={16} className="transition-transform group-hover:translate-x-0.5" />
+            </Link>
+          </div>
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            {FUTURE.map((f, i) => (
+              <div key={f.t} data-reveal className="glass glass-hover p-5" style={{ transitionDelay: `${i * 30}ms` }}>
+                <div className="flex items-center gap-3">
+                  <div className="grid size-10 place-items-center rounded-xl border border-gold/25 bg-gold/8 text-gold-soft">
+                    <f.icon size={17} />
+                  </div>
+                  <h3 className="text-[14px] font-semibold text-white">{f.t}</h3>
+                </div>
+                <p className="mt-2.5 text-[12.5px] leading-relaxed text-mist">{f.d}</p>
+              </div>
+            ))}
+          </div>
+          <p data-reveal className="mt-6 text-center text-[12px] text-mist/70">
+            Concept · simulated data · seven running screens on the full <Link to="/vision" className="text-gold-soft underline decoration-gold/30 underline-offset-2 hover:text-white">Future Vision</Link> page.
+          </p>
         </div>
       </section>
 
