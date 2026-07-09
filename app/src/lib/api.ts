@@ -108,6 +108,7 @@ export interface LiveEvidence {
   id: string; callLabel: string; timestamp: string; transcriptSnippet: string;
   expectedBehavior: string; observedBehavior: string; missingElement: string;
   confidence: number; playbookVersion: string; approvalState: string; coachingNote: string | null;
+  reviewTier: string | null;
 }
 export interface LiveProducer {
   id: string; name: string; tenureMonths: number; callsThisWeek: number; quotesThisWeek: number;
@@ -133,7 +134,7 @@ export async function fetchProducer(id: string, signal?: AbortSignal): Promise<L
 }
 export async function fetchDebtEvidence(debtId: string, signal?: AbortSignal): Promise<LiveEvidence[] | null> {
   const r = await safe(gql<{ executionDebt: { evidence: LiveEvidence[] } }>(
-    `query($id:ID!){ executionDebt(id:$id){ evidence{ id callLabel timestamp transcriptSnippet expectedBehavior observedBehavior missingElement confidence playbookVersion approvalState coachingNote } } }`,
+    `query($id:ID!){ executionDebt(id:$id){ evidence{ id callLabel timestamp transcriptSnippet expectedBehavior observedBehavior missingElement confidence playbookVersion approvalState coachingNote reviewTier } } }`,
     { id: debtId }, "usr_natalie", signal));
   return r.data?.executionDebt?.evidence ?? null;
 }
@@ -160,16 +161,33 @@ export async function fetchAuditTrail(signal?: AbortSignal): Promise<LiveAudit[]
   return r.data?.auditTrail ?? null;
 }
 
+export interface LiveInterval { point: number; lo: number; hi: number }
+export interface LiveWindowStats {
+  successes: number; n: number; targetRate: number;
+  wilson: LiveInterval; anytime: LiveInterval;
+  decision: string; rationale: string;
+}
 export interface LiveVerificationWindow {
   id: string; producerName: string; behavior: string; requiredCallCount: number; successThreshold: number; status: string;
   calls: { id: string; index: number; callLabel: string; at: string; comparable: boolean; behaviorPresent: boolean | null; evidenceSnippet: string | null; promiseStatus: string | null; confidence: number | null; managerCorrection: string | null; state: string }[];
+  stats: LiveWindowStats;
 }
 export async function fetchVerificationWindow(id: string, signal?: AbortSignal): Promise<LiveVerificationWindow | null> {
   const r = await safe(gql<{ verificationWindow: LiveVerificationWindow }>(
     `query($id:ID!){ verificationWindow(id:$id){ id producerName behavior requiredCallCount successThreshold status
-      calls{ id index callLabel at comparable behaviorPresent evidenceSnippet promiseStatus confidence managerCorrection state } } }`,
+      calls{ id index callLabel at comparable behaviorPresent evidenceSnippet promiseStatus confidence managerCorrection state }
+      stats{ successes n targetRate decision rationale wilson{ point lo hi } anytime{ point lo hi } } } }`,
     { id }, "usr_natalie", signal));
   return r.data?.verificationWindow ?? null;
+}
+
+/** Tamper-evident audit chain status (ok / brokenAt) from the live backend. */
+export interface LiveAuditChain { ok: boolean; length: number; brokenAt: number | null }
+export async function verifyAuditChainLive(agencyId = "agy_cherchenko_demo", signal?: AbortSignal): Promise<LiveAuditChain | null> {
+  const r = await safe(gql<{ verifyAuditChain: LiveAuditChain }>(
+    `query($id:ID!){ verifyAuditChain(agencyId:$id){ ok length brokenAt } }`,
+    { id: agencyId }, "usr_natalie", signal));
+  return r.data?.verifyAuditChain ?? null;
 }
 
 export interface LiveOutcome {
@@ -299,6 +317,29 @@ export async function fetchRetentionDesk(agencyId = "agy_cherchenko_demo", signa
 export async function logRetentionSaveLive(renewalId: string, note?: string): Promise<boolean> {
   const r = await safe(gql(`mutation($i:LogRetentionSaveInput!){ logRetentionSave(input:$i){ id saved } }`, { i: { renewalId, note: note ?? null } }, "usr_renata"));
   return !r.errors;
+}
+
+// ── Compiler Copilot (RAG assistant) ─────────────────────────────────────────
+export interface LiveCitation { n: number; id: string; title: string; type: string; route: string; snippet: string; score: number }
+export interface LiveAssistantAnswer {
+  answer: string; citations: LiveCitation[];
+  retrievedCount: number; confidence: number; method: string; engine: string;
+  suggestions: string[]; nextRoute: string | null;
+}
+export interface ChatTurn { role: "user" | "assistant"; content: string }
+export async function askCompilerLive(question: string, history: ChatTurn[] = [], agencyId = "agy_cherchenko_demo", userId = "usr_natalie", signal?: AbortSignal): Promise<LiveAssistantAnswer | null> {
+  const r = await safe(gql<{ askCompiler: LiveAssistantAnswer }>(
+    `query($id:ID!,$q:String!,$h:[ChatTurnInput!]){ askCompiler(agencyId:$id,question:$q,history:$h){
+      answer retrievedCount confidence method engine suggestions nextRoute
+      citations{ n id title type route snippet score } } }`,
+    { id: agencyId, q: question, h: history }, userId, signal));
+  return r.data?.askCompiler ?? null;
+}
+
+export interface LiveAiStatus { enabled: boolean; provider: string; chatModel: string; embedModel: string; ready: boolean }
+export async function fetchAiStatus(signal?: AbortSignal): Promise<LiveAiStatus | null> {
+  const r = await safe(gql<{ aiStatus: LiveAiStatus }>(`{ aiStatus{ enabled provider chatModel embedModel ready } }`, {}, "usr_natalie", signal));
+  return r.data?.aiStatus ?? null;
 }
 
 // Ready-made operations mirroring the backend schema — handy for wiring any

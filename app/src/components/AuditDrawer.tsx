@@ -1,9 +1,9 @@
 import { useEffect, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { X, Bot, User as UserIcon, Cpu, Wifi } from "lucide-react";
+import { X, Bot, User as UserIcon, Cpu, Wifi, ShieldCheck, ShieldAlert } from "lucide-react";
 import { useStore } from "../state/store";
 import { Chip, SectionLabel } from "./ui";
-import { fetchAuditTrail, type LiveAudit } from "../lib/api";
+import { fetchAuditTrail, verifyAuditChainLive, type LiveAudit, type LiveAuditChain } from "../lib/api";
 
 const actorIcon = { AI: Bot, HUMAN: UserIcon, SYSTEM: Cpu };
 const actorTone = { AI: "blue", HUMAN: "gold", SYSTEM: "slate" } as const;
@@ -11,13 +11,16 @@ const actorTone = { AI: "blue", HUMAN: "gold", SYSTEM: "slate" } as const;
 export default function AuditDrawer({ open, onClose }: { open: boolean; onClose: () => void }) {
   const { state } = useStore();
   const [liveAudit, setLiveAudit] = useState<LiveAudit[] | null>(null);
+  const [chain, setChain] = useState<LiveAuditChain | null>(null);
 
   // Refresh from the live backend each time the drawer opens, so real mutations
-  // (evidence approvals, sprint approvals, playbook publishes) appear here.
+  // (evidence approvals, sprint approvals, playbook publishes) appear here — and
+  // re-verify the tamper-evident hash chain.
   useEffect(() => {
     if (!open) return;
     const ac = new AbortController();
     fetchAuditTrail(ac.signal).then((a) => a && setLiveAudit(a));
+    verifyAuditChainLive("agy_cherchenko_demo", ac.signal).then((c) => c && setChain(c));
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
     window.addEventListener("keydown", onKey);
     return () => { window.removeEventListener("keydown", onKey); ac.abort(); };
@@ -43,9 +46,12 @@ export default function AuditDrawer({ open, onClose }: { open: boolean; onClose:
           >
             <div className="flex items-center justify-between border-b border-white/8 px-6 py-5">
               <div>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <SectionLabel>Audit trail</SectionLabel>
                   {liveAudit && <Chip tone="mint" dot><Wifi size={10} /> live</Chip>}
+                  {chain && (chain.ok
+                    ? <Chip tone="mint"><ShieldCheck size={10} /> chain verified · {chain.length}</Chip>
+                    : <Chip tone="rose" dot><ShieldAlert size={10} /> tamper at #{chain.brokenAt}</Chip>)}
                 </div>
                 <div className="mt-1 text-lg font-semibold text-white">Every AI + human decision</div>
               </div>
@@ -76,7 +82,8 @@ export default function AuditDrawer({ open, onClose }: { open: boolean; onClose:
               </ol>
             </div>
             <div className="border-t border-white/8 px-6 py-4 text-[11px] leading-relaxed text-mist">
-              Append-only. AI outputs carry evidence, confidence, source and playbook version. Human approvals and corrections are first-class events.
+              Append-only + hash-chained (each entry chains to the previous by sha256, so any edit to a past record
+              is detectable). Tamper-evident, not immutable — production would anchor to a WORM store or transparency log.
             </div>
           </motion.aside>
         </>

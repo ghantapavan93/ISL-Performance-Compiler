@@ -16,6 +16,13 @@ const stateIcon = {
   AWAITING_CALL: { icon: Clock3, cls: "text-mist" },
 } as const;
 
+const decisionMeta: Record<string, { tone: "mint" | "amber" | "rose" | "slate"; label: string }> = {
+  CONFIRMED: { tone: "mint", label: "Confirmed" },
+  TRENDING: { tone: "amber", label: "Trending" },
+  NOT_CONFIRMED: { tone: "rose", label: "Not confirmed" },
+  INSUFFICIENT: { tone: "slate", label: "Insufficient data" },
+};
+
 export default function VerificationWindow() {
   const { id } = useParams();
   const { state } = useStore();
@@ -33,6 +40,12 @@ export default function VerificationWindow() {
   const comparable = win.calls.filter((c) => c.comparable);
   const verified = comparable.filter((c) => c.state === "VERIFIED" || c.state === "PROMISING_SIGNAL").length;
   const evaluated = comparable.filter((c) => c.state !== "AWAITING_CALL").length;
+  const stats = liveWin?.stats;
+  const dm = stats ? decisionMeta[stats.decision] ?? decisionMeta.INSUFFICIENT : null;
+  const asPct = (n: number) => `${Math.round(n * 100)}%`;
+  const bandClass = dm?.tone === "mint" ? "bg-gradient-to-r from-mint/50 to-mint"
+    : dm?.tone === "rose" ? "bg-gradient-to-r from-rose/50 to-rose"
+    : dm?.tone === "amber" ? "bg-gradient-to-r from-amber/50 to-amber" : "bg-white/25";
 
   return (
     <div>
@@ -101,6 +114,63 @@ export default function VerificationWindow() {
         </p>
       </Card>
 
+      {/* Statistical read — Wilson interval + anytime-valid decision. This is the
+          honest replacement for a bare "N of M": a small sample can't PROVE a rate. */}
+      {stats && dm && (
+        <motion.div initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.5, ease: [0.16, 1, 0.3, 1] }} className="mt-6">
+          <Card className={`p-5 ${dm.tone === "mint" ? "border-mint/25" : dm.tone === "amber" ? "border-amber/25" : dm.tone === "rose" ? "border-rose/25" : ""}`}>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2">
+                <SectionLabel>Statistical read</SectionLabel>
+                <Chip tone={dm.tone} dot>{dm.label}</Chip>
+              </div>
+              <div className="font-mono text-[12px] text-mist">
+                {stats.successes}/{stats.n} comparable · point {asPct(stats.wilson.point)}
+              </div>
+            </div>
+
+            {/* Confidence gauge · one axis 0→100%. The dashed envelope is the
+                anytime-valid interval (wide — a small sample rules little out); the
+                solid gradient band is the Wilson 95%; the white dot is observed;
+                the gold guide is the bar the lower bound must clear. */}
+            <div className="relative mx-1 mt-8 mb-8 h-6">
+              {/* baseline */}
+              <div className="absolute inset-x-0 top-1/2 h-2 -translate-y-1/2 rounded-full bg-white/[0.06]" />
+              {/* anytime-valid envelope */}
+              <motion.div
+                initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.7, delay: 0.15 }}
+                className="absolute top-1/2 h-4 -translate-y-1/2 rounded-full border border-dashed border-white/30 bg-white/[0.03]"
+                style={{ left: `${stats.anytime.lo * 100}%`, width: `${(stats.anytime.hi - stats.anytime.lo) * 100}%` }} />
+              {/* Wilson 95% band — grows in */}
+              <motion.div
+                initial={{ width: 0 }} animate={{ width: `${(stats.wilson.hi - stats.wilson.lo) * 100}%` }}
+                transition={{ duration: 0.85, ease: [0.16, 1, 0.3, 1] }}
+                className={`absolute top-1/2 h-2.5 -translate-y-1/2 rounded-full ${bandClass}`}
+                style={{ left: `${stats.wilson.lo * 100}%` }} />
+              {/* target guide + label */}
+              <div className="absolute -top-6 bottom-[-6px] w-px bg-gold/60" style={{ left: `${stats.targetRate * 100}%` }} />
+              <div className="absolute -top-7 -translate-x-1/2 whitespace-nowrap text-[9px] font-semibold tracking-[0.12em] text-gold-soft" style={{ left: `${stats.targetRate * 100}%` }}>BAR {asPct(stats.targetRate)}</div>
+              {/* observed point + value */}
+              <motion.div
+                initial={{ scale: 0, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} transition={{ duration: 0.4, delay: 0.9 }}
+                className="absolute top-1/2 size-4 -translate-x-1/2 -translate-y-1/2 rounded-full bg-white shadow-card ring-2 ring-ink"
+                style={{ left: `${stats.wilson.point * 100}%` }} />
+              <div className="absolute -bottom-7 -translate-x-1/2 whitespace-nowrap font-mono text-[10.5px] font-semibold text-white" style={{ left: `${stats.wilson.point * 100}%` }}>{asPct(stats.wilson.point)} observed</div>
+            </div>
+            <div className="flex flex-wrap items-center gap-x-5 gap-y-1 text-[10px] text-mist">
+              <span className="inline-flex items-center gap-1.5"><span className={`h-2 w-5 rounded-full ${bandClass}`} /> Wilson 95% [{asPct(stats.wilson.lo)}–{asPct(stats.wilson.hi)}]</span>
+              <span className="inline-flex items-center gap-1.5"><span className="h-2.5 w-5 rounded-full border border-dashed border-white/30" /> anytime-valid [{asPct(stats.anytime.lo)}–{asPct(stats.anytime.hi)}]</span>
+            </div>
+
+            <p className="mt-3 text-[12.5px] leading-relaxed text-fog">{stats.rationale}</p>
+            <p className="mt-1.5 text-[11px] text-mist">
+              The anytime-valid band stays valid however often we check as calls arrive — so watching the window
+              call-by-call carries no “peeking” false-positive penalty (Johari et al. 2021).
+            </p>
+          </Card>
+        </motion.div>
+      )}
+
       {/* Call timeline */}
       <div className="mt-6 space-y-3">
         {win.calls.map((c, i) => {
@@ -147,8 +217,14 @@ export default function VerificationWindow() {
       <motion.div initial={{ opacity: 0, y: 14 }} whileInView={{ opacity: 1, y: 0 }} viewport={{ once: true }} className="mt-6">
         <Card className="flex flex-wrap items-center justify-between gap-4 border-mint/25 p-5">
           <div>
-            <div className="text-[14px] font-semibold text-white">3 verified, 1 not improved, 1 comparable call remaining</div>
-            <p className="mt-1 text-[12.5px] text-mist">One more verified call meets the 4-of-5 threshold. Business impact is tracked separately in Outcome Review.</p>
+            <div className="text-[14px] font-semibold text-white">
+              {stats ? `${stats.successes} of ${stats.n} comparable calls show the behavior — ${dm?.label.toLowerCase()}` : "3 verified, 1 not improved, 1 comparable call remaining"}
+            </div>
+            <p className="mt-1 text-[12.5px] text-mist">
+              {stats && stats.decision === "TRENDING"
+                ? "Strong trend, but the interval hasn't cleared the bar — the window stays open rather than declaring victory early. Business impact is tracked separately in Outcome Review."
+                : "Business impact is tracked separately in Outcome Review."}
+            </p>
           </div>
           <Link to="/outcomes/out_sarah" className="inline-flex items-center gap-1.5 rounded-lg bg-blue px-4 py-2.5 text-[13px] font-semibold text-ink hover:bg-blue-soft">
             Open Outcome Review <ArrowRight size={14} />

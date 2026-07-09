@@ -1,10 +1,10 @@
 import { useEffect, useState } from "react";
 import { NavLink, Outlet, useLocation, Link } from "react-router-dom";
-import { AnimatePresence, motion } from "framer-motion";
+import { AnimatePresence, motion, useScroll, useTransform } from "framer-motion";
 import {
   LayoutGrid, UserRound, Handshake, Radar, FileSearch, Rocket,
   ShieldCheck, TrendingUp, Layers, Building2, Activity, ScrollText, ChevronDown, Play,
-  Sunrise, Heart, Waypoints, BarChart3, PhoneOutgoing, HeartPulse,
+  Sunrise, Heart, Waypoints, BarChart3, PhoneOutgoing, HeartPulse, Sparkles,
 } from "lucide-react";
 import { useStore } from "../state/store";
 import { useStory } from "../state/story";
@@ -16,6 +16,7 @@ import AuditDrawer from "./AuditDrawer";
 // that "translates" the work happening on it, treated dark so content stays legible.
 function routeBackdrop(pathname: string): string {
   if (pathname.startsWith("/command-center")) return "/img/bg/loop.png";
+  if (pathname.startsWith("/copilot")) return "/img/bg/hero-aurora.png";
   if (pathname.startsWith("/huddle")) return "/img/bg/call-signal.png";
   if (pathname.startsWith("/stats")) return "/img/bg/outcome.png";
   if (pathname.startsWith("/ramp")) return "/img/bg/loop.png";
@@ -39,6 +40,7 @@ function routeBackdrop(pathname: string): string {
 const NAV = [
   { section: "Today", items: [
     { to: "/command-center", label: "Command Center", icon: LayoutGrid },
+    { to: "/copilot", label: "Compiler Copilot", icon: Sparkles },
     { to: "/huddle", label: "Huddle Brief", icon: Sunrise },
     { to: "/stats", label: "Daily Stat Tracker", icon: BarChart3 },
     { to: "/me", label: "My Coaching", icon: Heart },
@@ -114,6 +116,10 @@ export default function Shell() {
   const story = useStory();
   const location = useLocation();
   const isLead = state.viewer.role === "OWNER" || state.viewer.role === "TEAM_LEAD";
+
+  // Scroll-linked parallax for the route backdrop — it drifts as you read.
+  const { scrollY } = useScroll();
+  const backdropY = useTransform(scrollY, [0, 800], [0, 110]);
 
   useEffect(() => {
     window.scrollTo({ top: 0, behavior: "instant" as ScrollBehavior });
@@ -197,6 +203,7 @@ export default function Shell() {
               transition={{ duration: 1.1, ease: [0.16, 1, 0.3, 1] }}
               className="photo-dark absolute right-0 top-0 h-[560px] w-full max-w-[860px] object-cover"
               style={{
+                y: backdropY,
                 maskImage: "radial-gradient(120% 90% at 82% 8%, black 0%, transparent 68%)",
                 WebkitMaskImage: "radial-gradient(120% 90% at 82% 8%, black 0%, transparent 68%)",
               }}
@@ -226,10 +233,10 @@ export default function Shell() {
         <AnimatePresence mode="wait">
           <motion.div
             key={location.pathname}
-            initial={{ opacity: 0, y: 10 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -6 }}
-            transition={{ duration: 0.3, ease: [0.16, 1, 0.3, 1] }}
+            initial={{ opacity: 0, y: 16, clipPath: "inset(0% 0% 8% 0%)" }}
+            animate={{ opacity: 1, y: 0, clipPath: "inset(0% 0% 0% 0%)" }}
+            exit={{ opacity: 0, y: -8 }}
+            transition={{ duration: 0.5, ease: [0.16, 1, 0.3, 1] }}
             className={`relative mx-auto max-w-6xl px-8 py-12 ${story.index !== null ? "pb-44" : ""}`}
           >
             <Outlet />

@@ -340,9 +340,10 @@ export const evidenceSpans: EvidenceSpan[] = [
     expectedBehavior: "Ask for the sale, or set a specific next action with an owner and a deadline.",
     observedBehavior: "Cost presented, then a vague hand-off. No ask, no owner, no deadline.",
     missingElement: "Direct close · specific next step",
-    confidence: 0.94,
+    confidence: 0.96,
     playbookVersion: "Direct Close After Cost Presentation v2.1",
     approvalState: "PENDING",
+    reviewTier: "AUTO_ACCEPT",
   },
   {
     id: "ev_2",
@@ -357,6 +358,7 @@ export const evidenceSpans: EvidenceSpan[] = [
     confidence: 0.91,
     playbookVersion: "Direct Close After Cost Presentation v2.1",
     approvalState: "PENDING",
+    reviewTier: "STANDARD_REVIEW",
   },
   {
     id: "ev_3",
@@ -371,6 +373,7 @@ export const evidenceSpans: EvidenceSpan[] = [
     confidence: 0.89,
     playbookVersion: "Direct Close After Cost Presentation v2.1",
     approvalState: "PENDING",
+    reviewTier: "STANDARD_REVIEW",
   },
   {
     id: "ev_4",
@@ -382,9 +385,10 @@ export const evidenceSpans: EvidenceSpan[] = [
     expectedBehavior: "Ask for the sale after cost presentation; email is a supplement, not the close.",
     observedBehavior: "Substituted the ask with a document send.",
     missingElement: "Direct close",
-    confidence: 0.86,
+    confidence: 0.78,
     playbookVersion: "Direct Close After Cost Presentation v2.1",
     approvalState: "PENDING",
+    reviewTier: "ESCALATE",
   },
   {
     id: "ev_5",
@@ -399,6 +403,7 @@ export const evidenceSpans: EvidenceSpan[] = [
     confidence: 0.9,
     playbookVersion: "Direct Close After Cost Presentation v2.1",
     approvalState: "PENDING",
+    reviewTier: "STANDARD_REVIEW",
   },
 ];
 

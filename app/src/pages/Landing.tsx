@@ -2,6 +2,8 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import gsap from "gsap";
 import { ScrollTrigger } from "gsap/ScrollTrigger";
+import { ScrollSmoother } from "gsap/ScrollSmoother";
+import { SplitText } from "gsap/SplitText";
 import { useStory } from "../state/story";
 import {
   ArrowRight, PhoneCall, AudioLines, UserRound, Radar, Rocket,
@@ -10,7 +12,7 @@ import {
   Car, Home, Umbrella, HeartPulse, Briefcase, Waves, Bike, Caravan, Building, Flame,
 } from "lucide-react";
 
-gsap.registerPlugin(ScrollTrigger);
+gsap.registerPlugin(ScrollTrigger, ScrollSmoother, SplitText);
 
 // ── Count-up on scroll into view ─────────────────────────────────────────────
 function useCountUp<T extends HTMLElement>(target: number, duration = 1700) {
@@ -119,86 +121,103 @@ export default function Landing() {
 
   useLayoutEffect(() => {
     const ctx = gsap.context(() => {
-      // Hero entrance (fromTo so end-state is always explicit — StrictMode-safe)
-      gsap.timeline({ defaults: { ease: "power3.out" } })
-        .fromTo(".hero-kicker", { y: 24, opacity: 0 }, { y: 0, opacity: 1, duration: 0.7 })
-        .fromTo(".hero-line", { y: 46, opacity: 0 }, { y: 0, opacity: 1, duration: 0.9, stagger: 0.12 }, "-=0.35")
-        .fromTo(".hero-sub", { y: 24, opacity: 0 }, { y: 0, opacity: 1, duration: 0.7 }, "-=0.5")
-        .fromTo(".hero-cta", { y: 18, opacity: 0 }, { y: 0, opacity: 1, duration: 0.6, stagger: 0.08 }, "-=0.45")
-        .fromTo(".flow-node", { y: 26, opacity: 0, scale: 0.92 }, { y: 0, opacity: 1, scale: 1, duration: 0.5, stagger: 0.09 }, "-=0.3")
-        .fromTo(".flow-link", { scaleX: 0 }, { scaleX: 1, transformOrigin: "left center", duration: 0.4, stagger: 0.09 }, "<0.1");
+      const mm = gsap.matchMedia();
 
-      // Positioning statement: line-by-line reveal
-      gsap.utils.toArray<HTMLElement>(".pos-line").forEach((el) => {
-        gsap.fromTo(el, { opacity: 0.12, y: 14 }, {
-          opacity: 1,
-          y: 0,
-          duration: 0.8,
-          ease: "power2.out",
-          scrollTrigger: { trigger: el, start: "top 78%", once: true },
+      // Full cinematic motion — only when the visitor hasn't asked for reduced
+      // motion. Under `reduce`, none of this runs and everything is already
+      // visible (native scroll, no transforms), so the page stays fully usable.
+      mm.add("(prefers-reduced-motion: no-preference)", () => {
+        // Buttery inertia scroll + parallax engine (data-speed / data-lag).
+        // smoothTouch:false → native scrolling on touch, so mobile stays crisp.
+        const smoother = ScrollSmoother.create({
+          wrapper: "#smooth-wrapper",
+          content: "#smooth-content",
+          smooth: 1.15,
+          effects: true,
+          smoothTouch: false,
+          normalizeScroll: true,
         });
-      });
 
-      // Generic section reveals
-      gsap.utils.toArray<HTMLElement>("[data-reveal]").forEach((el) => {
-        gsap.fromTo(el, { y: 36, opacity: 0 }, {
-          y: 0,
-          opacity: 1,
-          duration: 0.85,
-          ease: "power3.out",
-          scrollTrigger: { trigger: el, start: "top 84%", once: true },
+        // Hero headline — line-by-line reveal rising out of a clipped mask.
+        // Split by LINES (not words) with GSAP's built-in mask so the gradient
+        // <em> ("verified", background-clip:text) stays intact inside its line.
+        const split = new SplitText(".hero-line", { type: "lines", mask: "lines", linesClass: "hero-splitline" });
+
+        gsap.timeline({ defaults: { ease: "power3.out" } })
+          .fromTo(".hero-kicker", { y: 24, opacity: 0 }, { y: 0, opacity: 1, duration: 0.7 })
+          .fromTo(split.lines, { yPercent: 110, opacity: 0 }, { yPercent: 0, opacity: 1, duration: 0.9, stagger: 0.12 }, "-=0.3")
+          .fromTo(".hero-sub", { y: 24, opacity: 0 }, { y: 0, opacity: 1, duration: 0.7 }, "-=0.55")
+          .fromTo(".hero-cta", { y: 18, opacity: 0 }, { y: 0, opacity: 1, duration: 0.6, stagger: 0.08 }, "-=0.45")
+          .fromTo(".flow-node", { y: 26, opacity: 0, scale: 0.92 }, { y: 0, opacity: 1, scale: 1, duration: 0.5, stagger: 0.09 }, "-=0.3")
+          .fromTo(".flow-link", { scaleX: 0 }, { scaleX: 1, transformOrigin: "left center", duration: 0.4, stagger: 0.09 }, "<0.1");
+
+        // Generic section reveals
+        gsap.utils.toArray<HTMLElement>("[data-reveal]").forEach((el) => {
+          gsap.fromTo(el, { y: 36, opacity: 0 }, {
+            y: 0, opacity: 1, duration: 0.85, ease: "power3.out",
+            scrollTrigger: { trigger: el, start: "top 84%", once: true },
+          });
         });
-      });
 
-      // Module cards stagger
-      gsap.set(".module-card", { y: 34, opacity: 0 });
-      ScrollTrigger.batch(".module-card", {
-        start: "top 88%",
-        once: true,
-        onEnter: (els) => gsap.to(els, { y: 0, opacity: 1, duration: 0.7, stagger: 0.07, ease: "power3.out" }),
-      });
+        // Clip-path magic — imagery unmasks top→bottom as it scrolls in.
+        gsap.utils.toArray<HTMLElement>("[data-clip]").forEach((el) => {
+          gsap.fromTo(el, { clipPath: "inset(0% 0% 100% 0%)" }, {
+            clipPath: "inset(0% 0% 0% 0%)", duration: 1.15, ease: "power3.out",
+            scrollTrigger: { trigger: el, start: "top 82%", once: true },
+          });
+        });
 
-      // Story steps
-      gsap.set(".story-step", { x: -30, opacity: 0 });
-      ScrollTrigger.batch(".story-step", {
-        start: "top 85%",
-        once: true,
-        onEnter: (els) => gsap.to(els, { x: 0, opacity: 1, duration: 0.6, stagger: 0.12, ease: "power3.out" }),
-      });
+        // Module cards stagger
+        gsap.set(".module-card", { y: 34, opacity: 0 });
+        ScrollTrigger.batch(".module-card", { start: "top 88%", once: true, onEnter: (els) => gsap.to(els, { y: 0, opacity: 1, duration: 0.7, stagger: 0.07, ease: "power3.out" }) });
 
-      // Stat cards — cinematic rise as the numbers section enters
-      gsap.set(".stat-card", { y: 40, opacity: 0, scale: 0.96 });
-      ScrollTrigger.batch(".stat-card", {
-        start: "top 88%",
-        once: true,
-        onEnter: (els) => gsap.to(els, { y: 0, opacity: 1, scale: 1, duration: 0.8, stagger: 0.08, ease: "power3.out" }),
-      });
+        // Story steps
+        gsap.set(".story-step", { x: -30, opacity: 0 });
+        ScrollTrigger.batch(".story-step", { start: "top 85%", once: true, onEnter: (els) => gsap.to(els, { x: 0, opacity: 1, duration: 0.6, stagger: 0.12, ease: "power3.out" }) });
 
-      // Hero aurora parallax — the sky drifts and settles as you scroll the hero
-      gsap.to(".hero-aurora", {
-        yPercent: 18,
-        scale: 1.08,
-        ease: "none",
-        scrollTrigger: { trigger: root.current, start: "top top", end: "60% top", scrub: 0.6 },
+        // Stat cards — cinematic rise as the numbers section enters
+        gsap.set(".stat-card", { y: 40, opacity: 0, scale: 0.96 });
+        ScrollTrigger.batch(".stat-card", { start: "top 88%", once: true, onEnter: (els) => gsap.to(els, { y: 0, opacity: 1, scale: 1, duration: 0.8, stagger: 0.08, ease: "power3.out" }) });
+
+        // Pinned thesis — the positioning statement holds while its lines light
+        // up one by one, scrubbed to scroll. The signature "feel-good" timeline.
+        gsap.set(".pos-line", { opacity: 0.16 });
+        ScrollTrigger.create({
+          trigger: ".pos-pin",
+          start: "top top",
+          end: "+=90%",
+          pin: true,
+          scrub: 0.8,
+          animation: gsap.to(".pos-line", { opacity: 1, stagger: 0.4, ease: "none" }),
+        });
+
+        return () => { split.revert(); smoother.kill(); };
       });
     }, root);
     return () => ctx.revert();
   }, []);
 
   return (
-    <div ref={root} className="relative min-h-screen overflow-hidden bg-ink">
-      {/* Futurist cinema layer: photography + animated aurora + grid + film grain */}
+    <div ref={root} className="relative bg-ink">
+      {/* Fixed cinema ambience — kept OUTSIDE the smoothed content so these
+          position:fixed layers stay viewport-pinned (ScrollSmoother transforms
+          #smooth-content, which would otherwise break `fixed`). */}
       <div className="aurora-futurist" />
+      <div className="film-grain" />
+
+      <div id="smooth-wrapper">
+      <div id="smooth-content" className="relative overflow-hidden">
+      {/* Hero backdrop — drifts at a slower rate via ScrollSmoother data-speed */}
       <div className="pointer-events-none absolute inset-0">
         <img
           src="/img/bg/hero-aurora.png"
           alt=""
+          data-speed="0.75"
           className="hero-aurora photo-fade-b absolute inset-x-0 top-0 h-[760px] w-full object-cover opacity-45"
         />
         <div className="grid-noise absolute inset-0 opacity-60" />
-        <div className="absolute -top-40 left-1/2 h-[560px] w-[900px] -translate-x-1/2 rounded-full bg-blue/10 blur-[140px]" />
+        <div data-speed="0.9" className="absolute -top-40 left-1/2 h-[560px] w-[900px] -translate-x-1/2 rounded-full bg-blue/10 blur-[140px]" />
       </div>
-      <div className="film-grain" />
 
       {/* Nav */}
       <nav className="relative z-10 mx-auto flex max-w-6xl items-center justify-between px-6 py-6">
@@ -372,8 +391,8 @@ export default function Landing() {
         </div>
       </section>
 
-      {/* Positioning statement */}
-      <section className="relative z-10 mx-auto max-w-4xl px-6 py-28 sm:py-36">
+      {/* Positioning statement — pinned thesis */}
+      <section className="pos-pin relative z-10 mx-auto flex min-h-screen max-w-4xl flex-col justify-center px-6 py-28 sm:py-36">
         <div className="label-caps mb-8 text-center">The connective layer — not a replacement</div>
         <div className="space-y-4 text-center text-[26px] font-medium leading-snug tracking-tight text-white sm:text-[32px]">
           <p className="pos-line"><span className="text-blue-soft">CallJoyna</span> captures the conversation.</p>
@@ -440,7 +459,7 @@ export default function Landing() {
               { img: "/img/car.jpg", label: "Auto quote presentations", note: "Where Sarah's direct close is verified" },
               { img: "/img/family-home.jpg", label: "Life & Umbrella review", note: "Suggested opportunities for licensed agents" },
             ].map((p) => (
-              <div key={p.label} data-reveal className="group relative h-60 overflow-hidden rounded-2xl border border-white/10">
+              <div key={p.label} data-clip className="group relative h-60 overflow-hidden rounded-2xl border border-white/10">
                 <img
                   src={p.img}
                   alt=""
@@ -601,6 +620,8 @@ export default function Landing() {
           <span>No binding insurance advice. AI suggests review opportunities for licensed agents.</span>
         </div>
       </footer>
+      </div>{/* #smooth-content */}
+      </div>{/* #smooth-wrapper */}
     </div>
   );
 }

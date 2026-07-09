@@ -133,6 +133,7 @@ export interface EvidenceSpan {
   confidence: number;
   playbookVersion: string;
   approvalState: "PENDING" | "APPROVED" | "EDITED" | "REJECTED";
+  reviewTier?: "AUTO_ACCEPT" | "STANDARD_REVIEW" | "ESCALATE";
   coachingNote?: string;
 }
 
