@@ -9,7 +9,9 @@ import { GraphQLError } from "graphql";
 import { analyzeTranscript } from "./extractor.mjs";
 import { DATA_MODE, MODE_META } from "./config.mjs";
 import { saveState, loadState } from "./persist.mjs";
-import { DB_MODE, ensureSchema, isEmpty, seedAll, hydrateInto, schedulePersist } from "./repo.mjs";
+import { DB_MODE, ensureSchema, isEmpty, seedAll, hydrateInto, schedulePersist, clearAudit } from "./repo.mjs";
+import { chainHash, verifyChain } from "./hashchain.mjs";
+import { routeByConfidence } from "./hitl.mjs";
 
 // Persist after any state change: Postgres (write-through) when DB=postgres,
 // else the optional JSON snapshot for live mode.
@@ -145,11 +147,11 @@ export const db = {
   ],
 
   evidence: [
-    { id: "ev_1", agencyId: AGENCY_ID, callId: "call_1042", callLabel: "Quote presentation · Elizabeth W.", timestamp: "18:42", transcriptSnippet: "“So that’s where the bundle lands. I’ll send that over and you can take a look.”", expectedBehavior: "Ask for the sale, or set a specific next action with an owner and a deadline.", observedBehavior: "Cost presented, then a vague hand-off. No ask, no owner, no deadline.", missingElement: "Direct close · specific next step", confidence: 0.94, playbookVersion: "Direct Close After Cost Presentation v2.1", approvalState: "PENDING", coachingNote: null },
-    { id: "ev_2", agencyId: AGENCY_ID, callId: "call_1038", callLabel: "Quote presentation · K. Mendez", timestamp: "14:11", transcriptSnippet: "“Take a look when you get a chance and let me know what you think.”", expectedBehavior: "“Would you like to move forward today?” or a scheduled decision call.", observedBehavior: "Open-ended review request. Client controls the timeline.", missingElement: "Direct close · deadline", confidence: 0.91, playbookVersion: "Direct Close After Cost Presentation v2.1", approvalState: "PENDING", coachingNote: null },
-    { id: "ev_3", agencyId: AGENCY_ID, callId: "call_1035", callLabel: "Quote presentation · T. Nguyen", timestamp: "21:37", transcriptSnippet: "“No rush at all — whenever you’re ready, just give me a call back.”", expectedBehavior: "Transition from cost to payment ask, or book the decision call before hanging up.", observedBehavior: "Deferred entirely to the client. No next step scheduled.", missingElement: "Direct close · owner · deadline", confidence: 0.89, playbookVersion: "Direct Close After Cost Presentation v2.1", approvalState: "PENDING", coachingNote: null },
-    { id: "ev_4", agencyId: AGENCY_ID, callId: "call_1031", callLabel: "Quote presentation · D. Osei", timestamp: "16:05", transcriptSnippet: "“I’ll email everything tonight so you have it all in writing.”", expectedBehavior: "Ask for the sale after cost presentation; email is a supplement, not the close.", observedBehavior: "Substituted the ask with a document send.", missingElement: "Direct close", confidence: 0.86, playbookVersion: "Direct Close After Cost Presentation v2.1", approvalState: "PENDING", coachingNote: null },
-    { id: "ev_5", agencyId: AGENCY_ID, callId: "call_1027", callLabel: "Quote presentation · P. Whitfield", timestamp: "19:29", transcriptSnippet: "“Let me know if you have any questions after you look it over.”", expectedBehavior: "“Are you comfortable getting this started?” then set the payment step.", observedBehavior: "Q&A offer instead of a close attempt.", missingElement: "Direct close · specific next step", confidence: 0.9, playbookVersion: "Direct Close After Cost Presentation v2.1", approvalState: "PENDING", coachingNote: null },
+    { id: "ev_1", agencyId: AGENCY_ID, callId: "call_1042", callLabel: "Quote presentation · Elizabeth W.", timestamp: "18:42", transcriptSnippet: "“So that’s where the bundle lands. I’ll send that over and you can take a look.”", expectedBehavior: "Ask for the sale, or set a specific next action with an owner and a deadline.", observedBehavior: "Cost presented, then a vague hand-off. No ask, no owner, no deadline.", missingElement: "Direct close · specific next step", confidence: 0.96, playbookVersion: "Direct Close After Cost Presentation v2.1", approvalState: "PENDING", reviewTier: "AUTO_ACCEPT", coachingNote: null },
+    { id: "ev_2", agencyId: AGENCY_ID, callId: "call_1038", callLabel: "Quote presentation · K. Mendez", timestamp: "14:11", transcriptSnippet: "“Take a look when you get a chance and let me know what you think.”", expectedBehavior: "“Would you like to move forward today?” or a scheduled decision call.", observedBehavior: "Open-ended review request. Client controls the timeline.", missingElement: "Direct close · deadline", confidence: 0.91, playbookVersion: "Direct Close After Cost Presentation v2.1", approvalState: "PENDING", reviewTier: "STANDARD_REVIEW", coachingNote: null },
+    { id: "ev_3", agencyId: AGENCY_ID, callId: "call_1035", callLabel: "Quote presentation · T. Nguyen", timestamp: "21:37", transcriptSnippet: "“No rush at all — whenever you’re ready, just give me a call back.”", expectedBehavior: "Transition from cost to payment ask, or book the decision call before hanging up.", observedBehavior: "Deferred entirely to the client. No next step scheduled.", missingElement: "Direct close · owner · deadline", confidence: 0.89, playbookVersion: "Direct Close After Cost Presentation v2.1", approvalState: "PENDING", reviewTier: "STANDARD_REVIEW", coachingNote: null },
+    { id: "ev_4", agencyId: AGENCY_ID, callId: "call_1031", callLabel: "Quote presentation · D. Osei", timestamp: "16:05", transcriptSnippet: "“I’ll email everything tonight so you have it all in writing.”", expectedBehavior: "Ask for the sale after cost presentation; email is a supplement, not the close.", observedBehavior: "Substituted the ask with a document send.", missingElement: "Direct close", confidence: 0.78, playbookVersion: "Direct Close After Cost Presentation v2.1", approvalState: "PENDING", reviewTier: "ESCALATE", coachingNote: null },
+    { id: "ev_5", agencyId: AGENCY_ID, callId: "call_1027", callLabel: "Quote presentation · P. Whitfield", timestamp: "19:29", transcriptSnippet: "“Let me know if you have any questions after you look it over.”", expectedBehavior: "“Are you comfortable getting this started?” then set the payment step.", observedBehavior: "Q&A offer instead of a close attempt.", missingElement: "Direct close · specific next step", confidence: 0.9, playbookVersion: "Direct Close After Cost Presentation v2.1", approvalState: "PENDING", reviewTier: "STANDARD_REVIEW", coachingNote: null },
   ],
 
   debts: [
@@ -299,6 +301,7 @@ export const db = {
   _processedEvents: new Set(["evt_cj_9d41"]),
   sprintCreationCount: 1, // proves replay never duplicates
   leadTouchesToday: 7, // SDR pace-of-day counter (vs the 15–20 opportunities target)
+  _auditChain: new Map(), // agencyId → { seq, prevHash }: the tamper-evident chain head
 };
 
 // ── Tenant scoping ───────────────────────────────────────────────────────────
@@ -342,11 +345,41 @@ export { notFound };
 
 // ── Audit (append-only) ──────────────────────────────────────────────────────
 
+// Append a tamper-evident audit event. Each entry chains to the previous one
+// (per-agency monotonic seq + prevHash + sha256 hash over its content). Editing
+// any past field breaks the chain from that point forward — see hashchain.mjs.
 export function audit(agencyId, e) {
-  const event = { id: `aud_${auditSeq++}`, agencyId, at: clock(), ...e };
+  const head = db._auditChain.get(agencyId) || { seq: 0, prevHash: "" };
+  const seq = head.seq + 1;
+  const event = { id: `aud_${auditSeq++}`, agencyId, at: clock(), seq, prevHash: head.prevHash, ...e };
+  event.hash = chainHash(head.prevHash, event);
+  db._auditChain.set(agencyId, { seq, prevHash: event.hash });
   db.audit.unshift(event);
   maybePersist(); // every audited state change durably persists in live mode
   return event;
+}
+
+// (Re)build the hash chain over the current audit log for an agency, oldest
+// first, and reset the chain head. Used at boot and after a reseed so the seed
+// events carry valid links. db.audit is newest-first, so we reverse to walk it.
+export function rechainAudit(agencyId = AGENCY_ID) {
+  const asc = db.audit.filter((x) => x.agencyId === agencyId).slice().reverse();
+  let prev = "";
+  let seq = 0;
+  for (const ev of asc) {
+    ev.seq = ++seq;
+    ev.prevHash = prev;
+    ev.hash = chainHash(prev, ev);
+    prev = ev.hash;
+  }
+  db._auditChain.set(agencyId, { seq, prevHash: prev });
+}
+
+// Re-walk the durable chain and report tamper status. ok=false + brokenAt=<seq>
+// when any past entry was edited without recomputing the cascade.
+export function verifyAuditChain(viewer) {
+  const asc = db.audit.filter((x) => x.agencyId === viewer.agencyId).slice().reverse();
+  return verifyChain(asc);
 }
 
 // ── Mutations ────────────────────────────────────────────────────────────────
@@ -552,9 +585,9 @@ function applyEventSideEffects(job) {
         callLabel: `Quote presentation · ${who}`, timestamp: "—",
         transcriptSnippet: f.sourceQuote, expectedBehavior: f.expected, observedBehavior: f.observed,
         missingElement: f.missingElement, confidence: f.confidence, playbookVersion: f.playbookVersion,
-        approvalState: "PENDING", coachingNote: null,
+        approvalState: "PENDING", reviewTier: routeByConfidence(f.confidence), coachingNote: null,
       });
-      audit(job.agencyId, { actor: "Compiler AI", actorType: "AI", action: "EXECUTION_DEBT_SIGNAL", target: `${producerName || "producer"} · direct_close_after_cost`, detail: `Vague follow-up detected in ${job.eventId} (confidence ${f.confidence}). Awaiting human review.` });
+      audit(job.agencyId, { actor: "Compiler AI", actorType: "AI", action: "EXECUTION_DEBT_SIGNAL", target: `${producerName || "producer"} · direct_close_after_cost`, detail: `Vague follow-up detected in ${job.eventId} (confidence ${f.confidence}). HITL routing: ${routeByConfidence(f.confidence)}.` });
     } else {
       audit(job.agencyId, { actor: "Compiler AI", actorType: "AI", action: "DIRECT_CLOSE_VERIFIED", target: `${producerName || "producer"}`, detail: `Direct close verified in ${job.eventId} (confidence ${f.confidence}).` });
     }
@@ -631,6 +664,10 @@ export function reseed(mode) {
       db.sprintCreationCount = 0;
     }
   }
+  rechainAudit(); // seed/live audit events get valid tamper-evident links
+  // In DB mode, drop stale audit rows from the prior generation before the fresh
+  // one persists, so a later hydrate can't interleave clashing seq values.
+  if (DB_MODE) clearAudit(AGENCY_ID).then(() => schedulePersist(db)).catch(() => {});
   return modeStatus();
 }
 
@@ -649,6 +686,7 @@ export function modeStatus() {
 
 // Apply the boot mode (env DATA_MODE). Demo is already loaded; only live needs a switch.
 if (DATA_MODE === "live") reseed("live");
+else rechainAudit(); // demo mode: chain the seed audit events at boot
 
 // ── Read aggregates ──────────────────────────────────────────────────────────
 
@@ -713,9 +751,12 @@ export function logDailyStat(viewer, input) {
   const producer = db.producers.find((p) => p.id === input.producerId && p.agencyId === viewer.agencyId);
   if (!producer) throw notFound(`Producer ${input.producerId} not found`);
   const existing = db.dailyStats.find((s) => s.producerId === input.producerId && s.date === input.date);
+  // Preserve the person's real role (support staff aren't graded on the premium
+  // floor) — keep an existing row's role, else derive it from the user record.
+  const role = existing?.role ?? db.users.find((u) => u.id === producer.userId)?.role ?? "PRODUCER";
   const row = {
     id: existing?.id ?? `ds_${recSeq++}`, agencyId: viewer.agencyId,
-    producerId: producer.id, producerName: producer.name, role: "PRODUCER", date: input.date,
+    producerId: producer.id, producerName: producer.name, role, date: input.date,
     dials: input.dials ?? 0, talkTimeMin: input.talkTimeMin ?? 0, quotes: input.quotes ?? 0,
     sold: input.sold ?? 0, premium: input.premium ?? 0, referralAsks: input.referralAsks ?? 0, reviewAsks: input.reviewAsks ?? 0,
   };

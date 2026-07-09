@@ -28,7 +28,8 @@ create table if not exists cross_sell      (id text primary key, agency_id text 
 -- Small key/value for counters (e.g. the sprint-creation count that proves idempotency).
 create table if not exists meta (key text primary key, value jsonb not null);
 
--- Append-only audit — fully normalized for real reporting queries.
+-- Append-only, tamper-evident audit — normalized for reporting, plus a per-org
+-- hash chain (seq + prev_hash + hash) so edits to any past row are detectable.
 create table if not exists audit_event (
   id         text primary key,
   agency_id  text not null,
@@ -37,8 +38,12 @@ create table if not exists audit_event (
   actor_type text not null check (actor_type in ('AI','HUMAN','SYSTEM')),
   action     text not null,
   target     text not null,
-  detail     text
+  detail     text,
+  seq        int,
+  prev_hash  text,
+  hash       text
 );
+create index if not exists idx_audit_chain on audit_event (agency_id, seq);
 
 -- Tenant + status indexes (the real access paths).
 create index if not exists idx_client_tenant    on client (agency_id, stage);

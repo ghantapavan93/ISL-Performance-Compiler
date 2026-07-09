@@ -14,7 +14,11 @@ import {
   newHireRamp, markSopWatched,
   leadCockpit, logLeadTouch, setLeadAppointment,
   retentionDesk, logRetentionSave,
+  verifyAuditChain,
 } from "./store.mjs";
+import { evaluateWindow } from "./stats.mjs";
+import { answerQuestion } from "./rag.mjs";
+import { aiInfo, isAiReady } from "./aiprovider.mjs";
 
 const typeDefs = /* GraphQL */ `
   enum Role { OWNER TEAM_LEAD PRODUCER SERVICE ONBOARDING SDR }
@@ -59,6 +63,7 @@ const typeDefs = /* GraphQL */ `
     observedBehavior: String! missingElement: String!
     confidence: Float! playbookVersion: String!
     approvalState: String! coachingNote: String
+    reviewTier: String
   }
 
   type ExecutionDebt {
@@ -81,10 +86,17 @@ const typeDefs = /* GraphQL */ `
     evidenceSnippet: String promiseStatus: String
     confidence: Float managerCorrection: String state: String!
   }
+  type Interval { point: Float! lo: Float! hi: Float! }
+  type WindowStats {
+    successes: Int! n: Int! targetRate: Float!
+    wilson: Interval! anytime: Interval!
+    decision: String! rationale: String!
+  }
   type VerificationWindow {
     id: ID! producerName: String! behavior: String!
     requiredCallCount: Int! successThreshold: Int! status: String!
     calls: [VerificationCall!]!
+    stats: WindowStats!
   }
 
   type OutcomeMetric { label: String! before: Float! after: Float! unit: String! }
@@ -107,7 +119,18 @@ const typeDefs = /* GraphQL */ `
     timeline: [JobTimelineEntry!]!
   }
 
-  type AuditEvent { id: ID! at: String! actor: String! actorType: String! action: String! target: String! detail: String }
+  type AuditEvent { id: ID! at: String! actor: String! actorType: String! action: String! target: String! detail: String seq: Int hash: String prevHash: String }
+  type AuditChainStatus { ok: Boolean! length: Int! brokenAt: Int }
+
+  # ── Compiler Copilot (RAG assistant) ───────────────────────────────────────
+  type Citation { n: Int! id: ID! title: String! type: String! route: String! snippet: String! score: Float! }
+  type AssistantAnswer {
+    answer: String! citations: [Citation!]!
+    retrievedCount: Int! confidence: Float! method: String! engine: String!
+    suggestions: [String!]! nextRoute: String
+  }
+  input ChatTurnInput { role: String! content: String! }
+  type AiStatus { enabled: Boolean! provider: String! chatModel: String! embedModel: String! ready: Boolean! }
 
   type ExecutionDebtCard { producerId: ID! producerName: String! behaviorGap: String! pattern: String evidenceCount: Int! evidenceTotal: Int! recommendedSprint: String! recommendedSprintId: ID! urgency: String! status: String! }
   type ContinuityRiskCard { clientId: ID! clientName: String! riskReason: String! nextBestAction: String! }
@@ -211,6 +234,7 @@ const typeDefs = /* GraphQL */ `
     playbooks: [Playbook!]!
     processingJobs(status: String): [ProcessingJob!]!
     auditTrail(first: Int): [AuditEvent!]!
+    verifyAuditChain(agencyId: ID!): AuditChainStatus!
     sprintCreationCount: Int!
     evidenceSpans: [EvidenceSpan!]!
     dataMode: DataMode!
@@ -218,6 +242,8 @@ const typeDefs = /* GraphQL */ `
     newHireRamp(agencyId: ID!): NewHireRamp!
     leadCockpit(agencyId: ID!): LeadCockpit!
     retentionDesk(agencyId: ID!): RetentionDesk!
+    askCompiler(agencyId: ID!, question: String!, history: [ChatTurnInput!]): AssistantAnswer!
+    aiStatus: AiStatus!
   }
 
   input ReviewEvidenceInput { spanId: ID! decision: String! coachingNote: String }
@@ -267,6 +293,7 @@ const resolvers = {
     playbooks: (_p, _a, ctx) => scoped("playbooks", ctx.viewer),
     processingJobs: (_p, { status }, ctx) => scoped("jobs", ctx.viewer).filter((j) => !status || j.status === status),
     auditTrail: (_p, { first = 50 }, ctx) => scoped("audit", ctx.viewer).slice(0, first),
+    verifyAuditChain: (_p, { agencyId }, ctx) => { assertTenant(ctx.viewer, agencyId); return verifyAuditChain(ctx.viewer); },
     sprintCreationCount: () => db.sprintCreationCount,
     evidenceSpans: (_p, _a, ctx) => scoped("evidence", ctx.viewer),
     dataMode: () => modeStatus(),
@@ -274,6 +301,8 @@ const resolvers = {
     newHireRamp: (_p, { agencyId }, ctx) => { assertTenant(ctx.viewer, agencyId); return newHireRamp(ctx.viewer); },
     leadCockpit: (_p, { agencyId }, ctx) => { assertTenant(ctx.viewer, agencyId); return leadCockpit(ctx.viewer); },
     retentionDesk: (_p, { agencyId }, ctx) => { assertTenant(ctx.viewer, agencyId); return retentionDesk(ctx.viewer); },
+    askCompiler: (_p, { agencyId, question, history }, ctx) => { assertTenant(ctx.viewer, agencyId); return answerQuestion(ctx.viewer, question, history || []); },
+    aiStatus: async () => { const info = aiInfo(); return { ...info, ready: await isAiReady() }; },
   },
 
   Mutation: {
@@ -310,6 +339,11 @@ const resolvers = {
   },
   ExecutionSprint: {
     verificationWindow: (s) => db.windows.find((w) => w.id === s.verificationWindowId) ?? null,
+  },
+  VerificationWindow: {
+    // Computed live from the calls — Wilson interval + anytime-valid decision,
+    // replacing the naive "N of M" threshold. targetRate 0.5 = provably-majority.
+    stats: (w) => evaluateWindow(w.calls, 0.5),
   },
 };
 

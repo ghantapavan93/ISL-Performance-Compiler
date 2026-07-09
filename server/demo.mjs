@@ -220,5 +220,63 @@ check("CX: logging a save retires the renewal from premium-at-risk",
 const saveDenied = await gql(`mutation{ logRetentionSave(input:{renewalId:"rn_1"}){ id } }`, {}, "usr_devon");
 check("RBAC: SDR blocked from the CX retention desk", saveDenied.errors?.[0]?.extensions?.code === "FORBIDDEN");
 
+// 35 · Tamper-evident audit chain — the live log verifies end-to-end
+const chain = (await gql(`{ verifyAuditChain(agencyId:"agy_cherchenko_demo"){ ok length brokenAt } }`)).data?.verifyAuditChain;
+check("Audit chain: hash-chained log verifies ok (tamper-evident)",
+  chain?.ok === true && chain?.length >= 1 && chain?.brokenAt === null, `${chain?.length} entries chained`);
+
+// 36 · Audit chain carries per-entry provenance (seq + hash + prevHash link)
+const trail = (await gql(`{ auditTrail(first:3){ seq hash prevHash } }`)).data?.auditTrail ?? [];
+const newest = trail[0];
+check("Audit chain: entries carry seq + sha256 hash linking to the prior entry",
+  !!newest?.hash && typeof newest?.seq === "number" && /^[0-9a-f]{64}$/.test(newest.hash),
+  `newest seq ${newest?.seq}, hash ${newest?.hash?.slice(0, 12)}…`);
+
+// 37 · HITL routing — AI findings carry a confidence tier (auto/standard/escalate)
+const spans = (await gql(`query{ executionDebt(id:"debt_sarah_close"){ evidence{ confidence reviewTier } } }`)).data?.executionDebt?.evidence ?? [];
+const tiers = new Set(spans.map((s) => s.reviewTier));
+check("HITL: evidence findings routed by confidence tier",
+  spans.every((s) => !!s.reviewTier) && tiers.has("ESCALATE") && (tiers.has("AUTO_ACCEPT") || tiers.has("STANDARD_REVIEW")),
+  `tiers: ${[...tiers].join(", ")}`);
+
+// 38 · Verification window — Wilson interval + anytime-valid decision (not a naive N-of-M)
+const vw = (await gql(`{ verificationWindow(id:"vw_sarah_close"){ stats{ successes n decision wilson{ point lo hi } anytime{ lo hi } } } }`)).data?.verificationWindow?.stats;
+check("Verification: Wilson interval + anytime-valid decision replace the naive threshold",
+  ["CONFIRMED", "TRENDING", "NOT_CONFIRMED", "INSUFFICIENT"].includes(vw?.decision) &&
+  vw?.wilson?.lo < vw?.wilson?.hi && vw?.anytime?.lo <= vw?.wilson?.lo && vw?.anytime?.hi >= vw?.wilson?.hi,
+  `${vw?.successes}/${vw?.n} → ${vw?.decision}, Wilson [${vw?.wilson?.lo}, ${vw?.wilson?.hi}]`);
+
+// 39 · Stat logging preserves a support role (onboarding staff aren't graded on premium)
+await gql(`mutation{ logDailyStat(input:{producerId:"prd_elena",date:"Mon",dials:20,quotes:0,sold:0,premium:0,referralAsks:1}){ id } }`, {}, "usr_natalie");
+const elena = (await gql(`{ statTracker(agencyId:"agy_cherchenko_demo"){ producers{ producerId role status } } }`)).data.statTracker.producers.find((p) => p.producerId === "prd_elena");
+check("Stat logging preserves support role (not mis-graded as BEHIND)",
+  elena?.role === "ONBOARDING" && elena?.status === "SUPPORT", `${elena?.role} · ${elena?.status}`);
+
+// 40 · Compiler Copilot (RAG) — grounded answer with citations to real records
+const ask = (q) => gql(`query($q:String!){ askCompiler(agencyId:"agy_cherchenko_demo",question:$q){ answer confidence retrievedCount engine method citations{ type route } } }`, { q });
+const cp = (await ask("why is Sarah behind on closing?")).data?.askCompiler;
+check("Copilot RAG: grounded, cited answer from the agency's records",
+  cp?.answer?.length > 0 && cp?.citations?.length >= 1 && cp?.confidence > 0 && cp.citations.every((c) => c.route.startsWith("/")) && !!cp?.engine,
+  `${cp?.citations?.length} citations · ${Math.round((cp?.confidence || 0) * 100)}% · engine ${cp?.engine}`);
+
+// 41 · Copilot refuses to hallucinate when nothing is retrieved
+const cpNo = (await ask("what is the recipe for sourdough bread?")).data?.askCompiler;
+check("Copilot RAG: no retrieval → no invented answer (0 citations)", cpNo?.citations?.length === 0 && cpNo?.confidence === 0);
+
+// 42 · Copilot deflects requests for binding insurance advice
+const cpAdvice = (await ask("should I buy an annuity policy for this client?")).data?.askCompiler;
+check("Copilot RAG: deflects licensed-advice requests", /can't give binding|licensed agents/i.test(cpAdvice?.answer || ""));
+
+// 43 · Concept expansion bridges the lexical gap (free, no model needed)
+const cpExp = (await ask("who is slipping on their commitments?")).data?.askCompiler;
+check("Copilot RAG: concept expansion maps 'slipping/commitments' → promise records",
+  cpExp?.citations?.some((c) => c.type === "Promise"), `${cpExp?.citations?.length} citations`);
+
+// 44 · AI provider status — free/local by design, deterministic when no model attached
+const ai = (await gql(`{ aiStatus{ enabled provider chatModel embedModel ready } }`)).data?.aiStatus;
+check("AI provider: reports free local (Ollama) config; deterministic fallback when absent",
+  ai && typeof ai.enabled === "boolean" && ai.provider !== undefined && !!ai.chatModel && (ai.enabled ? true : ai.ready === false),
+  `provider ${ai?.provider}, model ${ai?.chatModel}, ready ${ai?.ready}`);
+
 console.log(`\n─── ${pass} passed · ${fail} failed ───\n`);
 process.exit(fail ? 1 : 0);
