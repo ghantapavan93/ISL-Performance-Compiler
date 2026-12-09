@@ -232,7 +232,7 @@ function RampMock() {
   return (
     <div>
       <div className="mb-3 flex items-center justify-between">
-        <div className="text-[11px] font-semibold text-white">Emma · public ramp · day {phase ? 19 : 12}</div>
+        <div className="text-[11px] font-semibold text-white">New producer · ramp · day {phase ? 19 : 12}</div>
         <Chip tone="mint">month 1 verified</Chip>
       </div>
       <div className="mb-3 flex items-center justify-between rounded-lg border border-mint/25 bg-mint/6 px-3 py-2">

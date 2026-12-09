@@ -66,8 +66,6 @@ server/    Runnable Node.js + GraphQL backend (zero-build ESM)
   schema.sql            PostgreSQL — tenant-ready (agency_id + RLS), idempotency
                         unique indexes, append-only audit, job timelines
   schema.graphql        GraphQL SDL — queries, mutations, command-center aggregate
-research/  Public-source research: source map, confirmed facts, unknowns,
-           product decisions, design inspiration, prototype requirements
 ```
 
 ## Technical behaviors demonstrated
@@ -95,4 +93,4 @@ production use.
 
 This is a public product hypothesis. CallJoyna, Daily Stat Tracker, SOP Vault and ISL may already
 solve parts of this internally — the prototype respects that and positions itself as the connective
-layer above them, built from public research only (see `research/`).
+layer above them, built from public information only.
